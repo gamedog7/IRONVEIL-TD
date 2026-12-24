@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>IRONVEIL // 钢铁防线 — 3D 塔防</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2311161d'/%3E%3Cpath d='M20 47 32 13l12 34-12-7z' fill='%23ff9b3d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<div id="fx-vignette"></div>
+<div id="fx-grain"></div>
+<div id="damage-flash"></div>
+
+<!-- Inline icon library -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4.5v15M17 4.5v15"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.54V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.08A1.7 1.7 0 0 0 10.1 3.05V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.08a1.7 1.7 0 0 0 1.55 1.02H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.9z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2.5"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.5-1.8M12 14.5v2.5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 8-4.5 4 4.5 4M15.5 8l4.5 4-4.5 4M13.5 5l-3 14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z"/><circle cx="12" cy="13.3" r="3.2"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.6 7.6 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l4.5 5M20.5 9.5l-4.5 5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.5 3.2 7.6 7.5 9 4.3-1.4 7.5-4.5 7.5-9V6z"/><path d="m8.7 12 2.3 2.3 4.3-4.6"/></symbol>
+    <symbol id="i-credit" viewBox="0 0 24 24"><path d="m12 2.8 7.6 4.4v9.6L12 21.2 4.4 16.8V7.2z"/><path d="m12 7 3.7 2.2v5.6L12 17l-3.7-2.2V9.2z"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4.5h6V7M7 7l.8 12.5h8.4L17 7M10 10.5v5.5M14 10.5v5.5"/></symbol>
+    <symbol id="i-upgrade" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6M5 21h14"/></symbol>
+    <symbol id="i-bug" viewBox="0 0 24 24"><rect x="7" y="8" width="10" height="12" rx="5"/><path d="M9 8V6a3 3 0 0 1 6 0v2M3.5 13H7M17 13h3.5M4 8.5l3 1.5M20 8.5 17 10M4.5 18.5 7.5 17M19.5 18.5 16.5 17"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5 5 13.5h6l-1 8 8-11.5h-6z"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24"><path d="m3.5 8 4.5 4 4-6.5 4 6.5 4.5-4-1.5 10.5H5z"/></symbol>
+    <symbol id="i-t-vulcan" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M15 32V25h13l4-5h5v11h-6"/><path d="M28 19l11-5M29 22l12-2M29 25l12 1"/><circle cx="19" cy="28.5" r="2.5"/><path d="M16 25v-4h7"/></symbol>
+    <symbol id="i-t-mortar" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M17 32 32 11l5 4-12 17z"/><path d="m30 14 5 4M21 27l5 3.5M31 15l-2-4 4-2"/><path d="M9 18c3-5 8-8 14-8" stroke-dasharray="2 3"/></symbol>
+    <symbol id="i-t-railgun" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M15 32v-8l7-2 3-4h7l-1 9-4 5z"/><path d="m22 22 20-8M24 26l20-5M26 30l18-2"/><path d="m12 11 5 1-2 4 5 1"/><path d="M19 28h7"/></symbol>
+    <symbol id="i-t-missile" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M17 32V17h16v15zM15 21h20M15 28h20"/><path d="M20 25v-5M25 25v-5M30 25v-5"/><path d="M21 17v-4l2 2 2-2 2 2 2-2 2 2 2-2v4"/></symbol>
+    <symbol id="i-t-tesla" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M20 32V23c0-3 8-3 8 0v9M18 26h12M18 30h12M22 23l2-9 2 9"/><circle cx="24" cy="12" r="4"/><path d="m16 15-5-2M32 15l5-2M18 7l-2-4M30 7l2-4"/></symbol>
+    <symbol id="i-t-cryo" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M17 32v-2h14v2M19 30v-6h10v6"/><circle cx="24" cy="17" r="10"/><path d="M24 6v22M15 11.5l18 11M33 11.5l-18 11M24 10l-2.5 2.5M24 10l2.5 2.5M24 24l-2.5-2.5M24 24l2.5-2.5M17 14l3.5.5M17 14l.5 3.5M31 20l-3.5-.5M31 20l-.5-3.5M31 14l-3.5.5M31 14l-.5 3.5M17 20l3.5-.5M17 20l.5-3.5"/></symbol>
+    <symbol id="i-t-flame" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M16 32v-6h16v6M13 29h22M15 26l-3-8M33 26l3-8"/><path d="M24 32c-4.5-3.5-4-8-1-12.5 1 3 2.2 3.3 3.2 5.5 2.2-3.2 1.2-6.8 0-10 5.5 4.5 6.8 11 2.3 15.5-1 1-2.5 1.8-4.5 1.5z"/></symbol>
+    <symbol id="i-t-emp" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M24 32V21M19 32h10M21 27h6"/><circle cx="24" cy="13.5" r="3.6"/><path d="M17 12a9.5 9.5 0 0 1 4.5-6.5M31 12a9.5 9.5 0 0 0-4.5-6.5M13 14.5A14.5 14.5 0 0 1 19 5M35 14.5A14.5 14.5 0 0 0 29 5"/><path d="M17 32l2.5-3.5L22 31l2.5-3.5L27 31l2.5-4"/></symbol>
+    <symbol id="i-t-laser" viewBox="0 0 48 48"><path d="M8 39h32M11 39l3-7h20l3 7"/><path d="M16 32V24l7-3 3-3h5l-1 10-5 4z"/><circle cx="26.5" cy="22.5" r="1.7"/><path d="M31 22.5h12M33 17l9-3.5M33 28l9 3.5M35 22.5h4" stroke-dasharray="1.5 2.5"/></symbol>
+  </defs>
+</svg>
+
+<div id="ui-root">
+  <!-- ================= HUD ================= -->
+  <div id="hud" class="hidden">
+    <div class="hud-tl">
+      <div class="glass panel core-card">
+        <div class="eyebrow-mini"><span class="live-dot"></span>AEGIS-07 // 余烬山谷</div>
+        <div class="core-row">
+          <div class="core-emblem"><svg><use href="#i-shield"/></svg></div>
+          <div class="core-meta">
+            <div class="core-label"><span>核心完整度</span><b id="core-hp-text">100</b><em>/ 100</em></div>
+            <div class="bar core-bar"><i id="core-hp-fill"></i></div>
+            <div class="core-sub"><span id="threat-label">等待部署</span><span id="wave-label">波次 00 / 12</span></div>
+          </div>
+        </div>
+      </div>
+      <div id="perf-bar" class="glass panel perf-bar">
+        <div><small>FPS</small><b id="pm-fps">--</b></div>
+        <div><small>帧时间</small><b id="pm-ms">--</b></div>
+        <div><small>1% LOW</small><b id="pm-low">--</b></div>
+        <div><small>渲染</small><b id="pm-res">--</b></div>
+        <div><small>DRAW</small><b id="pm-calls">--</b></div>
+        <div><small>画质</small><b id="pm-q">--</b></div>
+      </div>
+    </div>
+
+    <div id="wave-control" class="glass panel">
+      <div id="wc-prep" class="wc-mode">
+        <div class="wc-info">
+          <small id="wc-prep-label">下一波 · 第 01 波</small>
+          <b id="wc-prep-name">侦察前哨</b>
+        </div>
+        <div class="wc-timer" id="wc-timer">00:16</div>
+        <button id="btn-call-wave" class="btn btn-wave"><span>立即出击</span><kbd>Enter</kbd><small id="wc-bonus">提前奖励 +48</small></button>
+      </div>
+      <div id="wc-wave" class="wc-mode hidden">
+        <div class="wc-info">
+          <small id="wc-wave-label">第 01 波 · 进行中</small>
+          <b id="wc-wave-name">侦察前哨</b>
+        </div>
+        <div class="wc-progress">
+          <div class="wc-nums"><span>剩余敌军 <b id="wc-remaining">0</b></span><span id="wc-spawned">0 / 0 已出动</span></div>
+          <div class="bar"><i id="wc-progress-fill"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-tr">
+      <div class="glass credit-pill">
+        <svg class="credit-ico"><use href="#i-credit"/></svg>
+        <div><small>信用点</small><b id="credits-text">680</b></div>
+      </div>
+      <button id="fps-pill" class="glass fps-pill" title="点击切换性能面板">
+        <span id="fps-dot"></span><b id="fps-text">-- FPS</b><em id="perf-mode-text">自动</em>
+      </button>
+      <button id="btn-pause" class="glass icon-btn" title="暂停 / 继续 (Space)"><svg><use href="#i-pause"/></svg></button>
+      <button id="btn-settings" class="glass icon-btn" title="设置"><svg><use href="#i-gear"/></svg></button>
+      <button id="btn-dev" class="glass icon-btn dev-btn" title="开发者模式"><svg><use href="#i-lock"/></svg></button>
+    </div>
+
+    <div id="boss-bar" class="hidden">
+      <div class="boss-head"><span class="boss-tag">⚠ 首领单位</span><b id="boss-name">利维坦</b><span id="boss-hp-text">5,600 / 5,600</span></div>
+      <div class="bar boss-track"><i id="boss-fill"></i></div>
+    </div>
+
+    <div id="banner" class="banner">
+      <div class="banner-eyebrow" id="banner-eyebrow">INCOMING WAVE</div>
+      <div class="banner-title" id="banner-title">第 1 波</div>
+      <div class="banner-line"></div>
+      <div class="banner-sub" id="banner-sub">敌军接近中</div>
+    </div>
+
+    <div id="health-layer"></div>
+    <aside id="side-panel" class="glass panel hidden"></aside>
+
+    <div id="controls-hint" class="controls-hint glass">
+      <span><kbd>1</kbd>–<kbd>9</kbd> 建造</span><span><kbd>U</kbd> 升级</span><span><kbd>X</kbd> 出售</span><span><kbd>右键</kbd> 取消</span>
+    </div>
+
+    <div id="build-bar"></div>
+
+    <div id="speed-controls" class="glass panel speed-box">
+      <button id="btn-speed-toggle" class="sp-btn" title="暂停 / 继续 (Space)"><svg><use href="#i-pause"/></svg></button>
+      <div class="speed-divider"></div>
+      <button class="speed-btn" data-speed="1">1×</button>
+      <button class="speed-btn" data-speed="2">2×</button>
+      <button class="speed-btn" data-speed="3">3×</button>
+      <div class="speed-divider"></div>
+      <button id="btn-camera-reset" class="sp-btn" title="重置视角 (R)"><svg><use href="#i-camera"/></svg></button>
+    </div>
+
+    <div id="dev-ribbon" class="dev-ribbon hidden"><svg><use href="#i-code"/></svg><span>DEVELOPER MODE · 开发者控制台已授权</span><kbd>`</kbd></div>
+    <div id="toasts"></div>
+  </div>
+
+  <!-- ================= START SCREEN ================= -->
+  <section id="start-screen">
+    <div class="start-shade"></div>
+    <div class="start-content">
+      <div class="eyebrow"><span class="eyebrow-line"></span>TACTICAL DEFENSE SIMULATION · AEGIS-07</div>
+      <h1 class="title">
+        <span class="title-en">IRONVEIL</span>
+        <span class="title-cn">钢铁防线</span>
+      </h1>
+      <div class="tagline">余烬山谷 · 最后一道防线</div>
+      <p class="lead">落日余晖下的峡谷公路，装甲集群正沿着唯一的通道逼近 AEGIS-07 指挥堡垒。部署九类现代防御平台，在十二波攻势与两座陆行要塞面前守住核心。</p>
+      <div class="start-actions">
+        <button id="btn-start" class="btn btn-primary btn-xl"><span>开始部署</span><svg><use href="#i-arrow"/></svg></button>
+        <button id="btn-start-endless" class="btn btn-secondary btn-xl btn-endless"><svg><use href="#i-bolt"/></svg><span>无限模式</span><small id="endless-best" class="endless-best">无尽挑战</small></button>
+        <button id="btn-settings-start" class="btn btn-secondary"><svg><use href="#i-sliders"/></svg>画质与设置</button>
+        <button id="btn-dev-start" class="btn btn-ghost"><svg><use href="#i-lock"/></svg><span>开发者模式</span></button>
+      </div>
+      <div class="start-features">
+        <div><b>3D</b><span>实时 PBR 战场</span></div>
+        <div><b>60<small>FPS</small></b><span>自适应帧率引擎</span></div>
+        <div><b>9</b><span>可升级武器平台</span></div>
+        <div><b>12<small>+∞</small></b><span>战役波次 · 无尽模式</span></div>
+      </div>
+    </div>
+    <div class="start-side">
+      <div class="glass mission-card">
+        <div class="mc-head"><span class="live-dot"></span>LIVE FEED · 战区简报</div>
+        <div class="mc-row"><span>防区</span><b>余烬山谷 / EMBER VALLEY</b></div>
+        <div class="mc-row"><span>核心</span><b>AEGIS-07 指挥堡垒</b></div>
+        <div class="mc-row"><span>威胁</span><b class="danger">装甲集群 · 12 波次 · 2 首领</b></div>
+        <div class="mc-row"><span>初始资金</span><b>680 信用点</b></div>
+      </div>
+      <div class="start-version">BUILD 1.2.0 · WEBGL2 · SINGLE-FILE EDITION</div>
+    </div>
+  </section>
+
+  <!-- ================= PAUSE ================= -->
+  <div id="pause-screen" class="modal-screen hidden">
+    <div class="modal-backdrop"></div>
+    <div class="pause-card glass panel">
+      <div class="eyebrow-mini">TACTICAL HOLD</div>
+      <h2>战术暂停</h2>
+      <p>战场模拟已冻结。调整部署或检查画质设置后继续作战。</p>
+      <div class="pause-actions">
+        <button id="btn-resume" class="btn btn-primary btn-wide"><svg><use href="#i-play"/></svg><span>继续作战</span><kbd>Esc</kbd></button>
+        <button id="btn-restart-pause" class="btn btn-secondary btn-wide"><span>重新部署</span></button>
+        <button id="btn-settings-pause" class="btn btn-secondary btn-wide"><svg><use href="#i-gear"/></svg><span>画质与设置</span></button>
+        <button id="btn-menu-pause" class="btn btn-ghost btn-wide"><span>返回主菜单</span></button>
+      </div>
+      <div class="pause-keys">
+        <span><kbd>WASD</kbd> 移动视角</span><span><kbd>Q</kbd><kbd>E</kbd> 旋转</span><span><kbd>滚轮</kbd> 缩放</span><span><kbd>R</kbd> 重置视角</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= RESULT ================= -->
+  <div id="result-screen" class="modal-screen hidden">
+    <div class="modal-backdrop"></div>
+    <div class="result-card glass panel">
+      <div class="result-top">
+        <div>
+          <div class="eyebrow-mini" id="result-eyebrow">MISSION COMPLETE</div>
+          <h2 id="result-title">防线守住了</h2>
+          <p id="result-sub">AEGIS-07 核心安全，余烬山谷恢复静默。</p>
+        </div>
+        <div class="result-grade" id="result-grade"><small>评级</small><b>S</b></div>
+      </div>
+      <div class="result-stats" id="result-stats"></div>
+      <div class="result-actions">
+        <button id="btn-again" class="btn btn-primary btn-lg"><span>再战一场</span><svg><use href="#i-arrow"/></svg></button>
+        <button id="btn-menu-result" class="btn btn-secondary btn-lg"><span>返回主菜单</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= SETTINGS ================= -->
+  <div id="settings-modal" class="modal-layer hidden">
+    <div class="modal-backdrop"></div>
+    <div class="dialog glass panel">
+      <div class="dialog-head">
+        <div><div class="eyebrow-mini">SYSTEM CONFIG</div><h3>画质与设置</h3></div>
+        <button class="dialog-close icon-btn" data-close="settings-modal"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <div class="dialog-body">
+        <div class="set-group">
+          <div class="set-title">图形与性能</div>
+          <label class="set-row">
+            <div><b>画质预设</b><small>自动模式实时监测帧率并调节分辨率、阴影与后处理</small></div>
+            <select id="set-quality">
+              <option value="auto">自动（推荐）</option>
+              <option value="ultra">极致</option>
+              <option value="high">高</option>
+              <option value="balanced">均衡</option>
+              <option value="performance">性能</option>
+              <option value="low">流畅</option>
+            </select>
+          </label>
+          <label class="set-row">
+            <div><b>帧率目标</b><small>自动画质始终以该目标为帧率预算</small></div>
+            <select id="set-fps">
+              <option value="60">60 FPS</option>
+              <option value="120">120 FPS</option>
+              <option value="144">144 FPS</option>
+              <option value="0">无限制（不降画质）</option>
+            </select>
+          </label>
+          <label class="set-row toggle-row">
+            <div><b>电影泛光</b><small>HDR 辉光与高光溢出（Bloom）</small></div>
+            <input type="checkbox" id="set-bloom" class="switch" checked>
+          </label>
+          <label class="set-row toggle-row">
+            <div><b>性能遥测面板</b><small>在 HUD 中显示帧时间、1% Low 与 Draw Calls</small></div>
+            <input type="checkbox" id="set-perf" class="switch" checked>
+          </label>
+        </div>
+        <div class="set-group">
+          <div class="set-title">操作与音频</div>
+          <label class="set-row toggle-row">
+            <div><b>镜头震动</b><small>爆炸与重武器开火时的镜头反馈</small></div>
+            <input type="checkbox" id="set-shake" class="switch" checked>
+          </label>
+          <label class="set-row toggle-row">
+            <div><b>音效与环境声</b><small>完全由 WebAudio 实时合成，无外部音频文件</small></div>
+            <input type="checkbox" id="set-sound" class="switch" checked>
+          </label>
+          <label class="set-row">
+            <div><b>主音量</b><small id="set-volume-label">55%</small></div>
+            <input type="range" id="set-volume" min="0" max="100" value="55">
+          </label>
+        </div>
+        <div class="set-note">当前画质由“<span id="set-effective-label">自动</span>”控制。游戏内按 <kbd>F11</kbd> 切换全屏。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= DEV AUTH ================= -->
+  <div id="dev-modal" class="modal-layer hidden">
+    <div class="modal-backdrop"></div>
+    <div class="dialog dev-dialog glass panel">
+      <div class="dialog-head">
+        <div><div class="eyebrow-mini danger">RESTRICTED ACCESS · DEVELOPER</div><h3>开发者模式验证</h3></div>
+        <button class="dialog-close icon-btn" data-close="dev-modal"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <div class="dialog-body">
+        <p class="dev-lead">输入 250-bit 熵值访问密钥以解锁开发者控制台。验证在本地通过 <b>PBKDF2-HMAC-SHA256</b>（310,000 次迭代）完成，应用内仅保存随机盐值与校验摘要，不保存明文密钥。</p>
+        <div class="dev-spec">
+          <div><small>密钥熵值</small><b>250 bit</b></div>
+          <div><small>编码</small><b>50 × Base32</b></div>
+          <div><small>每字符熵</small><b>5 bit</b></div>
+          <div><small>密钥空间</small><b>2²⁵⁰</b></div>
+        </div>
+        <div class="dev-input-wrap">
+          <svg><use href="#i-lock"/></svg>
+          <input id="dev-key-input" type="password" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" maxlength="80">
+          <button id="dev-key-toggle" class="mini-btn" title="显示 / 隐藏">显示</button>
+        </div>
+        <div class="dev-input-meta"><span id="dev-char-count">0 / 50</span><span id="dev-error" class="dev-error"></span></div>
+        <button id="btn-dev-unlock" class="btn btn-primary btn-wide"><svg><use href="#i-unlock"/></svg><span>验证并解锁</span></button>
+        <p class="dev-hint">密钥为 50 位 Crockford Base32（每 5 位一组，忽略空格与连字符）。连续失败会触发递增延迟。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= DEV PANEL ================= -->
+  <aside id="dev-panel" class="glass panel hidden">
+    <div class="dp-head">
+      <div class="dp-title"><span class="dev-chip">DEV</span><div><b>开发者控制台</b><small>DEVELOPER CONSOLE · AUTHORIZED</small></div></div>
+      <button id="dev-panel-close" class="icon-btn" title="收起"><svg><use href="#i-chevron"/></svg></button>
+    </div>
+    <div class="dp-body">
+      <div class="dp-section">
+        <div class="dp-label">实时性能遥测</div>
+        <div class="dp-grid">
+          <div><small>FPS</small><b id="dev-stat-fps">--</b></div>
+          <div><small>帧时间</small><b id="dev-stat-ms">--</b></div>
+          <div><small>1% LOW</small><b id="dev-stat-low">--</b></div>
+          <div><small>渲染分辨率</small><b id="dev-stat-res">--</b></div>
+          <div><small>像素比</small><b id="dev-stat-dpr">--</b></div>
+          <div><small>Draw Calls</small><b id="dev-stat-calls">--</b></div>
+          <div><small>三角形</small><b id="dev-stat-tris">--</b></div>
+          <div><small>几何 / 纹理</small><b id="dev-stat-mem">--</b></div>
+          <div><small>当前画质</small><b id="dev-stat-quality">--</b></div>
+          <div><small>JS 堆内存</small><b id="dev-stat-heap">--</b></div>
+          <div><small>当前波次</small><b id="dev-stat-wave">--</b></div>
+          <div><small>敌军数量</small><b id="dev-stat-enemies">--</b></div>
+          <div><small>防御塔</small><b id="dev-stat-towers">--</b></div>
+          <div><small>游戏时长</small><b id="dev-stat-time">--</b></div>
+        </div>
+        <div class="dp-gpu" id="dev-stat-gpu">GPU: --</div>
+      </div>
+      <div class="dp-section">
+        <div class="dp-label">模拟与作弊</div>
+        <div class="dp-toggles">
+          <label class="dp-toggle"><span>无限信用点</span><input type="checkbox" id="dev-inf-credits" class="switch"></label>
+          <label class="dp-toggle"><span>核心无敌</span><input type="checkbox" id="dev-core-inv" class="switch"></label>
+          <label class="dp-toggle"><span>线框模式</span><input type="checkbox" id="dev-wireframe" class="switch"></label>
+          <label class="dp-toggle"><span>冻结敌军</span><input type="checkbox" id="dev-freeze" class="switch"></label>
+          <label class="dp-toggle"><span>一击必杀</span><input type="checkbox" id="dev-ohk" class="switch"></label>
+          <label class="dp-toggle"><span>极速冷却</span><input type="checkbox" id="dev-rapid" class="switch"></label>
+          <label class="dp-toggle"><span>自动续波</span><input type="checkbox" id="dev-auto-wave" class="switch"></label>
+          <label class="dp-toggle"><span>隐藏界面（拍照）</span><input type="checkbox" id="dev-hide-hud" class="switch"></label>
+        </div>
+        <div class="dp-control-row">
+          <span>伤害倍率</span>
+          <div class="seg" id="dev-dmg-seg">
+            <button data-dmg="1" class="active">×1</button><button data-dmg="5">×5</button><button data-dmg="20">×20</button><button data-dmg="100">×100</button><button data-dmg="1000">×1000</button>
+          </div>
+        </div>
+        <div class="dp-control-row">
+          <span>游戏速度</span>
+          <div class="seg" id="dev-speed-seg">
+            <button data-dspeed="0.5">0.5×</button><button data-dspeed="1" class="active">1×</button><button data-dspeed="2">2×</button><button data-dspeed="3">3×</button><button data-dspeed="6">6×</button><button data-dspeed="8">8×</button><button data-dspeed="16">16×</button>
+          </div>
+        </div>
+      </div>
+      <div class="dp-section">
+        <div class="dp-label">战场指令</div>
+        <div class="dp-actions">
+          <button id="dev-next-wave" class="btn btn-secondary btn-sm">跳过 / 下一波</button>
+          <button id="dev-kill-all" class="btn btn-secondary btn-sm">清除全部敌军</button>
+        </div>
+        <div class="dp-spawn">
+          <select id="dev-spawn-type">
+            <option value="scout">沙狐侦察车</option>
+            <option value="apc">铁壁装甲车</option>
+            <option value="tank">重锤主战坦克</option>
+            <option value="drone">蜂刺无人机</option>
+            <option value="boss">利维坦（首领）</option>
+          </select>
+          <input id="dev-spawn-count" class="dp-num" type="number" min="1" max="60" step="1" value="1" title="生成数量">
+          <button id="dev-spawn-btn" class="btn btn-primary btn-sm">生成敌军</button>
+        </div>
+        <div class="dp-actions">
+          <button id="dev-add-credits" class="btn btn-secondary btn-sm">+10,000 信用点</button>
+          <button id="dev-heal-core" class="btn btn-secondary btn-sm">修复核心至满血</button>
+        </div>
+        <div class="dp-actions">
+          <button id="dev-upgrade-all" class="btn btn-secondary btn-sm">防御塔全部满级</button>
+          <button id="dev-clear-towers" class="btn btn-secondary btn-sm">拆除全部防御塔</button>
+        </div>
+        <div class="dp-actions">
+          <button id="dev-auto-deploy" class="btn btn-secondary btn-sm">自动部署 24 座塔</button>
+          <button id="dev-kill-boss" class="btn btn-secondary btn-sm">击杀全部首领</button>
+        </div>
+        <div class="dp-actions">
+          <button id="dev-force-win" class="btn btn-secondary btn-sm">直接获胜</button>
+          <button id="dev-reset-cam" class="btn btn-secondary btn-sm">重置镜头</button>
+          <button id="dev-screenshot" class="btn btn-secondary btn-sm">截图 PNG</button>
+        </div>
+        <div class="dp-input-row">
+          <span class="dp-in-label">信用点</span>
+          <input id="dev-credits-input" class="dp-num" type="number" min="0" max="9999999" step="100" placeholder="例如 99999" title="自定义信用点">
+          <button id="dev-set-credits" class="btn btn-secondary btn-sm">写入</button>
+        </div>
+        <div class="dp-input-row">
+          <span class="dp-in-label">核心生命</span>
+          <input id="dev-core-input" class="dp-num" type="number" min="1" max="100" step="10" placeholder="1 – 100" title="自定义核心生命值">
+          <button id="dev-set-core" class="btn btn-secondary btn-sm">写入</button>
+        </div>
+        <div class="dp-input-row">
+          <span class="dp-in-label">跳转波次</span>
+          <input id="dev-wave-input" class="dp-num" type="number" min="1" step="1" placeholder="例如 8（无限模式不限）" title="跳转到指定波次">
+          <button id="dev-jump-wave" class="btn btn-secondary btn-sm">跳转</button>
+        </div>
+      </div>
+      <div class="dp-section">
+        <div class="dp-label">开发者命令行</div>
+        <div class="dp-console">
+          <input id="dev-cmd-input" class="dp-cmd" type="text" autocomplete="off" spellcheck="false" placeholder="输入指令，例：credits 999999 / wave 8 / spawn boss 3">
+          <button id="dev-cmd-run" class="btn btn-primary btn-sm">执行</button>
+        </div>
+        <div class="dp-log" id="dev-cmd-log">输入 help 查看全部指令：credits · hp · wave · spawn · kill · boss · nuke · win · speed · dmg · upgrade · deploy · clear · freeze · god · ohk · rapid · auto · cam</div>
+      </div>
+      <div class="dp-foot">
+        <div class="dp-lock-info"><svg><use href="#i-shield"/></svg><span>密钥熵值 250 bit · PBKDF2 310k · 会话级授权</span></div>
+        <button id="dev-relock" class="btn btn-danger-ghost btn-sm">重新锁定并退出开发者模式</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div id="boot-screen"><div class="boot-inner"><div class="boot-brand">IRONVEIL</div><div class="boot-line"><i></i></div><div class="boot-text">正在构建余烬山谷战场…</div></div></div>
+<div id="boot-error" class="hidden"></div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

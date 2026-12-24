@@ -1,0 +1,15 @@
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+const b = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push('PAGEERROR: ' + (e.stack || e.message)));
+p.on('console', m => { if (m.type() === 'error') errs.push('CONSOLE: ' + m.text()); });
+await p.goto('http://127.0.0.1:8765/index.html', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await p.waitForTimeout(9000);
+const hasHook = await p.evaluate(() => typeof window.__TD_TEST__ !== 'undefined');
+await p.click('#btn-start-endless');
+await p.waitForTimeout(6000);
+const s = await p.evaluate(() => ({ wave: document.getElementById('wave-label').textContent, ver: document.querySelector('.start-version')?.textContent || '', state: document.getElementById('hud')?.className || '' }));
+console.log(JSON.stringify({ hasHookInProd: hasHook, s, errs }));
+await b.close();

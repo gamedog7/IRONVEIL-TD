@@ -1,0 +1,21 @@
+# build outputs
+/IRONVEIL-TD.exe
+/source/host/payload.zip
+/source/host/bin/
+/source/host/obj/
+/source/release/
+/source/node_modules/
+/source/wwwroot.bak*/
+*.nupkg
+*.log
+
+# local secrets (developer-mode plaintext key — never commit)
+/开发者密钥.txt
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.user
+.vs/
+.idea/
+.vscode/

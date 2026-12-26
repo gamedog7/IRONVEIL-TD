@@ -21,9 +21,9 @@
     <DebugSymbols>false</DebugSymbols>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <Version>2.0.0</Version>
-    <FileVersion>2.0.0.0</FileVersion>
-    <InformationalVersion>2.0.0</InformationalVersion>
+    <Version>2.1.0</Version>
+    <FileVersion>2.1.0.0</FileVersion>
+    <InformationalVersion>2.1.0</InformationalVersion>
     <Company>IRONVEIL</Company>
     <Product>IRONVEIL // 钢铁防线</Product>
     <Description>IRONVEIL // 钢铁防线 — 3D 实时塔防（含局域网 1V1 对战）</Description>

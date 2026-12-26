@@ -29,6 +29,8 @@ export class Game {
     // 局域网 1V1 对战运行时状态
     this.lan = { peerName: '', elapsed: 0, incomeAcc: 0, attacksSent: 0, byLeave: false };
     this.onLanCoreDamage = null;
+    this.ghostTowers = [];        // 局域网对战：对手防御车的红色镜像（仅展示，不参与战斗）
+    this.onLocalTowerChange = null; // (act:'build'|'upgrade'|'sell', tower) => void  —— 局域网下本地防御车变化回调
     this.seed = 987654321;
     this.rand = () => { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; };
     this.stats = this._freshStats();
@@ -87,6 +89,7 @@ export class Game {
   resetEntities() {
     for (const t of this.towers) t.dispose();
     this.towers.length = 0;
+    this._disposeGhostTowers();
     for (const e of this.enemies) {
       this.scene.remove(e.group);
       if (e.hpUI && this.ui) this.ui.removeHealthBar(e);
@@ -279,6 +282,7 @@ export class Game {
 
     for (const e of this.enemies.slice()) e.update(dt);
     for (const t of this.towers) t.update(dt);
+    for (const t of this.ghostTowers) t.updateGhost(dt);
     this.updateProjectiles(dt);
 
     if (this.phase === 'wave' && this.spawnIndex >= this.queue.length && this.enemies.length === 0 && this.state === 'playing') {
@@ -845,6 +849,7 @@ export class Game {
     }
     this.vfx.spawnSparks(new THREE.Vector3(x, y + 0.8, z), 8, { speed: 7, color: [2.6, 1.5, 0.55], life: 0.35, upBias: 0.6 });
     this.audio.play('build');
+    if (this.onLocalTowerChange) this.onLocalTowerChange('build', tower);
     if (this.ui) this.ui.syncHud();
     return { ok: true, tower };
   }
@@ -864,6 +869,7 @@ export class Game {
     this.vfx.spawnRing(new THREE.Vector3(tower.x, tower.y + 0.72, tower.z), 3.8, { color: [0.9, 1.9, 3.0], opacity: 0.7, life: 0.55 });
     this.vfx.spawnSparks(new THREE.Vector3(tower.x, tower.y + 1.9, tower.z), 14, { speed: 8, color: [1.4, 2.0, 3.0], life: 0.5, upBias: 0.8 });
     this.audio.play('upgrade');
+    if (this.onLocalTowerChange) this.onLocalTowerChange('upgrade', tower);
     if (this.ui) this.ui.syncHud();
     return { ok: true, level: tower.level };
   }
@@ -878,11 +884,119 @@ export class Game {
     if (idx >= 0) this.towers.splice(idx, 1);
     this.vfx._sprite(this.vfx.cyanFlashes, tower.x, tower.y + 1.6, tower.z, { life: 0.3, s0: 2, s1: 5, op0: 0.6 });
     this.vfx.spawnSparks(new THREE.Vector3(tower.x, tower.y + 1.2, tower.z), 10, { speed: 7, color: [2.4, 1.6, 0.6], life: 0.4 });
+    if (this.onLocalTowerChange) this.onLocalTowerChange('sell', tower);
     tower.dispose();
     if (this.selectedTower === tower) this.selectedTower = null;
     this.audio.play('sell');
     if (this.ui) { this.ui.syncSelection(null, null, null); this.ui.clearPreview?.(); this.ui.syncHud(); }
     return refund;
+  }
+
+  // ---------- 局域网镜像防御车（对手部署的防御车，红色涂装，仅展示/不索敌开火） ----------
+  _ghostTint() {
+    // 共享的红色克隆材质（首次用到时创建，随重置销毁）
+    if (!this._ghostMats || !this._ghostMats.length) {
+      const mats = this.mats || {};
+      const mk = (src, r, g, b) => { const m = src ? src.clone() : new THREE.MeshStandardMaterial({ color: 0x8a2a22, roughness: 0.6, metalness: 0.35 }); m.color.setRGB(r, g, b); return m; };
+      this._ghostMats = [
+        mk(mats.metalVC, 1.0, 0.42, 0.36),
+        mk(mats.glowVC, 1.0, 0.42, 0.3),
+        mk(mats.concreteVC, 0.95, 0.52, 0.46),
+      ];
+    }
+    return this._ghostMats;
+  }
+
+  _applyGhostTint(tower) {
+    const mats = this.mats || {};
+    const tint = this._ghostTint();
+    const [metal, glow, concrete] = tint;
+    tower.group.traverse((o) => {
+      if (!o.isMesh) return;
+      const m = o.material;
+      if (m === mats.metalVC) o.material = metal;
+      else if (m === mats.glowVC) o.material = glow;
+      else if (m === mats.concreteVC) o.material = concrete;
+    });
+  }
+
+  addGhostTower({ id, type, x, z, level = 1 }) {
+    const def = TOWERS[type];
+    const gx = Number(x), gz = Number(z);
+    const tid = Math.round(Number(id) || 0);
+    if (!def || !tid || !Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    const old = this.findGhostTower(tid);
+    if (old) this.removeGhostTower(tid, true);
+    let gy;
+    try { gy = this.world.terrainHeight(gx, gz) - 0.08; } catch (e) { gy = 0; }
+    const tower = new Tower(this, type, gx, gy, gz);
+    tower.isGhost = true;
+    tower.netId = tid;
+    tower.level = Math.max(1, Math.min(3, Math.round(Number(level) || 1)));
+    if (tower.level > 1 && tower.setLevel) tower.setLevel(tower.level);
+    this._applyGhostTint(tower);
+    // 敌方信标：红色地环 + 光柱，保证在战场上一眼能认出是对手的防御车
+    if (!this._ghostRingGeo) {
+      this._ghostRingGeo = new THREE.RingGeometry(2.15, 2.7, 48, 1);
+      this._ghostRingGeo.rotateX(-Math.PI / 2);
+    }
+    if (!this._ghostBeamGeo) this._ghostBeamGeo = new THREE.CylinderGeometry(0.055, 0.055, 13, 6);
+    if (!this._ghostRingMat) {
+      this._ghostRingMat = new THREE.MeshBasicMaterial({ color: 0xff5544, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+      this._ghostBeamMat = new THREE.MeshBasicMaterial({ color: 0xff5544, transparent: true, opacity: 0.24, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+    }
+    const ring = new THREE.Mesh(this._ghostRingGeo, this._ghostRingMat);
+    ring.position.set(0, 0.16, 0);
+    const beam = new THREE.Mesh(this._ghostBeamGeo, this._ghostBeamMat);
+    beam.position.set(0, 7.0, 0);
+    tower.group.add(ring);
+    tower.group.add(beam);
+    tower._ghostExtra = [ring, beam];
+    this.ghostTowers.push(tower);
+    return true;
+  }
+
+  findGhostTower(tid) {
+    if (!tid) return null;
+    for (const t of this.ghostTowers) if (t.netId === tid) return t;
+    return null;
+  }
+
+  upgradeGhostTower(tid, level) {
+    const t = this.findGhostTower(Math.round(Number(tid) || 0));
+    if (!t) return false;
+    const lv = Math.max(1, Math.min(3, Math.round(Number(level) || 1)));
+    if (lv > t.level && t.setLevel) t.setLevel(lv);
+    t.level = lv;
+    this.vfx.spawnRing(new THREE.Vector3(t.x, t.y + 0.72, t.z), 3.4, { color: [2.2, 0.6, 0.4], opacity: 0.65, life: 0.5 });
+    return true;
+  }
+
+  removeGhostTower(tid, silent = false) {
+    const tidN = Math.round(Number(tid) || 0);
+    const idx = this.ghostTowers.findIndex((t) => t.netId === tidN);
+    if (idx < 0) return false;
+    const t = this.ghostTowers[idx];
+    this.ghostTowers.splice(idx, 1);
+    if (!silent) {
+      this.vfx.spawnRing(new THREE.Vector3(t.x, t.y + 0.72, t.z), 3.0, { color: [2.0, 0.7, 0.45], opacity: 0.55, life: 0.45 });
+    }
+    this._disposeGhostOne(t);
+    return true;
+  }
+
+  clearGhostTowers() { this._disposeGhostTowers(); }
+
+  _disposeGhostOne(t) {
+    if (!t) return;
+    try { this.scene.remove(t.group); } catch (e) { /* ignore */ }
+    t.dispose && t.dispose();
+  }
+
+  _disposeGhostTowers() {
+    for (const t of this.ghostTowers) this._disposeGhostOne(t);
+    this.ghostTowers.length = 0;
+    if (this._ghostMats) { for (const m of this._ghostMats) { try { m.dispose(); } catch (e) { /* ignore */ } } this._ghostMats = null; }
   }
 
   // ---------- developer mode operations ----------
@@ -982,6 +1096,7 @@ export class Game {
     for (const t of this.towers.slice()) t.dispose();
     this.towers.length = 0;
     this.selectedTower = null;
+    if (this.onLocalTowerChange) this.onLocalTowerChange('clear', null);
     if (this.ui) { this.ui.syncSelection(null, null, null); this.ui.syncHud(); }
     return n;
   }
@@ -1009,6 +1124,7 @@ export class Game {
       const tower = this.makeTower(type, c.x, c.z);
       this.towers.push(tower);
       this.stats.towersBuilt++;
+      if (this.onLocalTowerChange) this.onLocalTowerChange('build', tower);
       placed++;
     }
     if (placed) {

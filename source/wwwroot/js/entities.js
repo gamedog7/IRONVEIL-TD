@@ -346,6 +346,30 @@ export class Tower {
     return this.head.localToWorld(out.set(0, this.tpl.orbY || 3.2, 0));
   }
 
+  // 局域网镜像防御车（isGhost）：只做待机动画，不索敌、不开火
+  updateGhost(dt) {
+    const game = this.game;
+    this.fireAnim = Math.max(0, this.fireAnim - dt);
+    if (this.type === 'tesla') {
+      this.head.rotation.y += dt * 0.35;
+      this.headGlow.scale.setScalar(1 + 0.035 * Math.sin(game.time * 4.2 + this.id));
+      return;
+    }
+    if (this.type === 'cryo' || this.type === 'emp') {
+      const isCryo = this.type === 'cryo';
+      this.spin.rotation.y += dt * (isCryo ? 0.75 : 0.45);
+      if (isCryo) this.spin.position.y = 0.32 + Math.sin(game.time * 1.8 + this.id) * 0.07;
+      this.headGlow.scale.setScalar(1 + 0.05 * Math.sin(game.time * (isCryo ? 3.6 : 5.2) + this.id));
+      return;
+    }
+    const idleYaw = Math.PI * 0.78 + Math.sin(game.time * 0.35 + this.id * 1.7) * 0.35;
+    this.yaw = turnToward(this.yaw, idleYaw, dt * 0.9);
+    this.head.rotation.y = this.yaw;
+    const idlePitch = this.type === 'mortar' ? -0.98 : this.type === 'missile' ? -0.28 : this.type === 'flame' ? 0.02 : -0.02;
+    this.pitchAngle += (idlePitch - this.pitchAngle) * Math.min(1, dt * 2.2);
+    this.pitch.rotation.x = this.pitchAngle;
+  }
+
   dispose() {
     this.game.scene.remove(this.group);
   }

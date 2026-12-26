@@ -175,7 +175,7 @@ export class UI {
       btnLanCopy: $('btn-lan-copy'), btnLanHostStop: $('btn-lan-host-stop'), btnLanDiscover: $('btn-lan-discover'), lanRooms: $('lan-rooms'),
       lanDiscoverHint: $('lan-discover-hint'), lanJoinAddr: $('lan-join-addr'), btnLanJoin: $('btn-lan-join'), lanStatusBar: $('lan-status-bar'),
       wcLan: $('wc-lan'), wcLanName: $('wc-lan-name'), wcLanHp: $('wc-lan-hp'), wcLanTime: $('wc-lan-time'), wcLanFill: $('wc-lan-fill'),
-      lpPing: $('lp-ping'), lpPeer: $('lp-peer'), lpOppHp: $('lp-opp-hp'), lpOppFill: $('lp-opp-fill'), lpIncoming: $('lp-incoming'), lpIncome: $('lp-income'),
+      lpPing: $('lp-ping'), lpPeer: $('lp-peer'), lpOppHp: $('lp-opp-hp'), lpOppFill: $('lp-opp-fill'), lpIncoming: $('lp-incoming'), lpIncome: $('lp-income'), lpSent: $('lp-sent'), lpAcked: $('lp-acked'),
       fpsPill: $('fps-pill'), fpsDot: $('fps-dot'), fpsText: $('fps-text'), perfModeText: $('perf-mode-text'),
       btnPause: $('btn-pause'), btnSettings: $('btn-settings'), btnDev: $('btn-dev'),
       bossBar: $('boss-bar'), bossName: $('boss-name'), bossHpText: $('boss-hp-text'), bossFill: $('boss-fill'),
@@ -783,6 +783,8 @@ export class UI {
     e.lpPing.classList.toggle('bad', !lan.connected);
     const incTxt = String(lan.incomingCount || 0);
     if (e.lpIncoming.textContent !== incTxt) e.lpIncoming.textContent = incTxt;
+    if (e.lpSent) { const sTxt = String(lan.attacksSent || 0); if (e.lpSent.textContent !== sTxt) e.lpSent.textContent = sTxt; }
+    if (e.lpAcked) { const aTxt = String(lan.attacksAcked || 0); if (e.lpAcked.textContent !== aTxt) e.lpAcked.textContent = aTxt; }
     const inf = g.dev.infiniteCredits;
     const incomeTxt = inf ? '无限补给' : `+${LAN.baseIncome}/秒`;
     if (e.lpIncome.textContent !== incomeTxt) e.lpIncome.textContent = incomeTxt;

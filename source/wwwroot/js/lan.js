@@ -66,6 +66,28 @@ export class LANManager {
     this.peerLeft = false;
     this.round = 0;
     this._pingTimer = null;
+    this._ackTimer = null;
+    // 攻击车确认 / 防御车镜像同步状态（每次重置房间都会清空）
+    this.attacksSent = 0;      // 本局派出的攻击车数量
+    this.attacksAcked = 0;     // 对手已确认生成的攻击车数量
+    this.attackSeq = 0;        // 攻击车报文序号（确认 + 重发用）
+    this.towerSeq = 0;         // 己方防御车网络编号
+    this._pendingAcks = new Map(); // aid -> { unit, at, tries }
+    this._seenAids = new Set();    // 已生成的对手攻击车 aid（去重）
+  }
+
+  // 新一局开始时重置对局内的同步状态（但保留连接/角色/昵称）
+  resetMatchStats() {
+    this.opponentCoreHp = LAN.coreHp;
+    this.incomingCount = 0;
+    this.hitsOnOpponent = 0;
+    this.latency = 0;
+    this.attacksSent = 0;
+    this.attacksAcked = 0;
+    this.attackSeq = 0;
+    this.towerSeq = 0;
+    this._pendingAcks.clear();
+    this._seenAids.clear();
   }
 
   get displayName() {
@@ -166,10 +188,35 @@ export class LANManager {
     this._pingTimer = setInterval(() => {
       if (this.connected) this._send({ op: 'ping', t: performance.now() });
     }, 2000);
+    // 攻击车报文确认：1.1 秒内没收到对手的 attackAck 就自动重发（最多 6 次），确保对方一定能刷出攻击车
+    this._ackTimer = setInterval(() => this._flushPendingAcks(), 600);
   }
 
   _stopPing() {
     if (this._pingTimer) { clearInterval(this._pingTimer); this._pingTimer = null; }
+    if (this._ackTimer) { clearInterval(this._ackTimer); this._ackTimer = null; }
+  }
+
+  // 派出攻击车（带确认序号）。返回 aid（0 表示发送失败）
+  sendAttack(unitId) {
+    const aid = ++this.attackSeq;
+    const ok = this._send({ op: 'attack', unit: unitId, n: 1, aid });
+    if (!ok) { this.attackSeq = Math.max(0, this.attackSeq - 1); return 0; }
+    this.attacksSent += 1;
+    this._pendingAcks.set(aid, { unit: unitId, at: performance.now(), tries: 1 });
+    return aid;
+  }
+
+  _flushPendingAcks() {
+    if (!this.connected || this._pendingAcks.size === 0) return;
+    const now = performance.now();
+    for (const [aid, p] of this._pendingAcks) {
+      if (p.tries >= 6 || now - p.at > 8000) { this._pendingAcks.delete(aid); continue; }
+      if (now - p.at > 1100) {
+        p.at = now; p.tries += 1;
+        this._send({ op: 'attack', unit: p.unit, n: 1, aid });
+      }
+    }
   }
 
   _onHostEvent(d) {
@@ -261,7 +308,27 @@ export class LANManager {
       case 'attack': {
         const unit = String(m.unit || '');
         const n = Math.max(1, Math.min(4, Number(m.n) || 1));
-        app.onLanIncomingAttack(unit, n);
+        const aid = Math.max(0, Math.round(Number(m.aid) || 0));
+        if (aid && this._seenAids.has(aid)) { this._send({ op: 'attackAck', aid }); break; } // 重复报文：只补发确认
+        const spawned = app.onLanIncomingAttack(unit, n);
+        if (spawned && aid) {
+          this._seenAids.add(aid);
+          if (this._seenAids.size > 512) { const it = this._seenAids.values(); this._seenAids.delete(it.next().value); }
+          this._send({ op: 'attackAck', aid }); // 告诉派出方：攻击车已经出现在我的公路上
+        }
+        break;
+      }
+      case 'attackAck': {
+        const aid = Math.max(0, Math.round(Number(m.aid) || 0));
+        if (aid && this._pendingAcks.delete(aid)) {
+          this.attacksAcked += 1;
+          app.onLanAttackAcked(aid);
+        }
+        break;
+      }
+      case 'tower': {
+        // 对手部署 / 升级 / 出售防御车 → 在本方地图上同步镜像（红色敌方涂装，仅展示）
+        app.onLanPeerTower(m);
         break;
       }
       case 'hit': {
@@ -326,6 +393,7 @@ export class LANManager {
     this.connected = false;
     this.iWantRematch = false;
     this.peerWantsRematch = false;
+    if (this._pendingAcks) this._pendingAcks.clear();
     const app = this.app, ui = app.ui, g = app.game;
     if (this.inMatch) {
       if (g && g.state === 'playing') {

@@ -196,6 +196,7 @@ internal sealed class LanBridge : IDisposable
                     if (line == null) break;
                     if (line.Length == 0) continue;
                     if (line.Length > 16384) continue; // 丢弃异常超大报文
+                    AppPaths.Log("lan <- " + Short(line));
                     Emit(new { type = "lan", ev = "message", raw = line });
                 }
             }
@@ -222,18 +223,25 @@ internal sealed class LanBridge : IDisposable
         if (string.IsNullOrEmpty(raw)) return;
         NetworkStream? stream;
         lock (_gate) stream = _stream;
-        if (stream == null) return;
         var line = raw.Replace("\r", "").Replace("\n", "");
+        if (stream == null) { AppPaths.Log("lan -> dropped (no peer): " + Short(line)); return; }
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
         try
         {
             lock (_writeGate) { stream.Write(bytes, 0, bytes.Length); stream.Flush(); }
+            AppPaths.Log("lan -> " + Short(line));
         }
         catch (Exception ex)
         {
             AppPaths.Log("lan send failed: " + ex.Message);
             Emit(new { type = "lan", ev = "peerLeft" });
         }
+    }
+
+    private static string Short(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        return s.Length <= 160 ? s : s.Substring(0, 160) + "…";
     }
 
     // ============================================================ UDP 房间发现

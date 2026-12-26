@@ -136,6 +136,7 @@ class IronveilApp {
     });
     this.lan = new LANManager(this);
     this.game.onLanCoreDamage = (dmg, hp) => { if (this.lan) this.lan.onLocalCoreDamaged(dmg, hp); };
+    this.game.onLocalTowerChange = (act, tower) => this.onLocalTowerChange(act, tower);
     this.quality = new QualityManager(this);
     this.ui = new UI(this);
     this.game.ui = this.ui;
@@ -401,9 +402,7 @@ class IronveilApp {
     this.state = this.game.state;
     this.paused = false; this.keys.clear(); this.drag = null;
     this.lan.inMatch = true;
-    this.lan.opponentCoreHp = LAN.coreHp;
-    this.lan.incomingCount = 0;
-    this.lan.hitsOnOpponent = 0;
+    this.lan.resetMatchStats();
     this.lan.iWantRematch = false;
     this.lan.peerWantsRematch = false;
     this.lan.peerLeft = false;
@@ -433,14 +432,14 @@ class IronveilApp {
     }
     if (!g.spend(unit.cost)) { this.ui.toast('信用点不足', 'warn'); return; }
     g.stats.creditsSpent += unit.cost;
-    lan.attacksSent += 1; g.lan.attacksSent = lan.attacksSent;
-    if (!lan.send({ op: 'attack', unit: unit.id, n: 1 })) {
+    const aid = lan.sendAttack(unit.id);
+    if (!aid) {
       // 发送失败时退还信用点，避免白白损失
       g.addCredits(unit.cost); g.stats.creditsSpent = Math.max(0, g.stats.creditsSpent - unit.cost);
-      lan.attacksSent = Math.max(0, lan.attacksSent - 1); g.lan.attacksSent = lan.attacksSent;
       this.ui.toast('发送失败：与对手的连接已断开', 'bad');
       return;
     }
+    g.lan.attacksSent = lan.attacksSent;
     const sx = PATH_POINTS[0][0], sz = PATH_POINTS[0][1];
     this.vfx.spawnRing(new THREE.Vector3(sx, 1.4, sz), 5.5, { color: [0.6, 1.8, 2.6], opacity: 0.8, life: 0.7 });
     this.audio.play('missile', 0.6);
@@ -448,12 +447,12 @@ class IronveilApp {
     this.ui.syncHud();
   }
 
-  // 对手派出的攻击车抵达本方公路入口：生成敌方单位冲向本方核心
+  // 对手派出的攻击车抵达本方公路入口：生成敌方单位冲向本方核心。返回是否成功生成（用于回执）
   onLanIncomingAttack(unit, n = 1) {
     const g = this.game, lan = this.lan;
-    if (!g || g.mode !== 'lan' || g.state !== 'playing' || !lan || !lan.inMatch) return;
+    if (!g || g.mode !== 'lan' || g.state !== 'playing' || !lan) return false;
     const def = ENEMIES[unit];
-    if (!def) return;
+    if (!def) { console.warn('[LAN] 未知攻击车类型:', unit); return false; }
     const count = Math.max(1, Math.min(4, Number(n) || 1));
     const hpScale = 1 + g.lan.elapsed * LAN.hpGrowthPerSec;
     lan.incomingCount += count;
@@ -472,6 +471,52 @@ class IronveilApp {
       this.audio.play('waveStart', 0.55);
     }
     this.ui.syncHud();
+    return true;
+  }
+
+  // 对手确认：我方派出的攻击车已经出现在他的公路上
+  onLanAttackAcked(aid) {
+    const g = this.game, lan = this.lan;
+    if (g) g.lan.attacksSent = lan ? lan.attacksSent : g.lan.attacksSent;
+    this.ui.updateLanHud();
+  }
+
+  // 己方防御车建造 / 升级 / 出售 → 同步给对手，让他能看到我的防御车布局
+  onLocalTowerChange(act, tower) {
+    const lan = this.lan, g = this.game;
+    if (!g || !lan) return;
+    if (g.mode !== 'lan' || g.state !== 'playing' || !lan.inMatch || !lan.connected) return;
+    if (act === 'clear') { lan.send({ op: 'tower', act: 'clear' }); return; }
+    if (!tower) return;
+    if (act === 'build') {
+      const tid = ++lan.towerSeq;
+      tower._netId = tid;
+      lan.send({ op: 'tower', act: 'build', tid, type: tower.type, gx: Math.round(tower.x * 100) / 100, gz: Math.round(tower.z * 100) / 100, level: tower.level || 1 });
+    } else if (act === 'upgrade') {
+      if (tower._netId) lan.send({ op: 'tower', act: 'upgrade', tid: tower._netId, level: tower.level || 1 });
+    } else if (act === 'sell') {
+      if (tower._netId) { lan.send({ op: 'tower', act: 'sell', tid: tower._netId }); tower._netId = 0; }
+    }
+  }
+
+  // 对手的防御车变化 → 在本方地图上生成 / 升级 / 移除红色镜像（仅展示，不参与战斗）
+  onLanPeerTower(m) {
+    const g = this.game;
+    if (!g || !m || g.mode !== 'lan') return;
+    if (m.act === 'build') {
+      const ok = g.addGhostTower({ id: m.tid, type: m.type, x: m.gx, z: m.gz, level: m.level });
+      if (ok) {
+        const def = TOWERS[m.type];
+        this.ui.toast(`对手部署了防御车：${def ? def.name : m.type}`, 'info');
+        this.ui.updateLanHud();
+      }
+    } else if (m.act === 'upgrade') {
+      g.upgradeGhostTower(m.tid, m.level);
+    } else if (m.act === 'sell') {
+      g.removeGhostTower(m.tid);
+    } else if (m.act === 'clear') {
+      g.clearGhostTowers();
+    }
   }
 
   // 对手核心被击毁（或对手离开被判负）

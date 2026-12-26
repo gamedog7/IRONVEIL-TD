@@ -515,3 +515,81 @@ body.dev-mode #banner{top:19%}
 .dp-log{margin-top:7px;padding:7px 9px;border-radius:5px;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.07);font-family:var(--mono);font-size:10.5px;line-height:1.55;color:#b7a8da;white-space:pre-wrap;word-break:break-word;min-height:30px;max-height:80px;overflow-y:auto}
 body.hide-hud #hud{opacity:0!important;pointer-events:none!important}
 #hud{transition:opacity .18s ease}
+
+/* ============================================================ v2.0.0 · LAN 1V1 battle */
+.btn-lan{border-color:rgba(110,240,200,.42);background:linear-gradient(180deg,rgba(60,200,160,.2),rgba(12,40,36,.6));box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 6px 22px rgba(40,190,150,.16)}
+.btn-lan:hover{background:linear-gradient(180deg,rgba(75,225,180,.3),rgba(14,48,42,.72));border-color:rgba(150,250,215,.72)}
+.btn-lan svg{color:#7df0cd}
+.btn-lan .endless-best{border-color:rgba(126,240,205,.3);color:#a6efd9}
+
+#lan-modal{z-index:87}
+.lan-dialog{width:min(880px,94vw)}
+.lan-body{display:flex;flex-direction:column;gap:14px}
+.lan-warn{padding:10px 12px;border-radius:7px;background:rgba(255,105,80,.1);border:1px solid rgba(255,120,95,.42);color:#ffb3a8;font-size:12px;line-height:1.65}
+.lan-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.lan-field label{font-size:10.5px;letter-spacing:1.2px;color:var(--muted);text-transform:uppercase}
+.lan-field input{height:38px;padding:0 11px;border-radius:7px;background:#0a0e14;border:1px solid rgba(255,255,255,.16);color:#f1f4f7;font-family:var(--font);font-size:13.5px;outline:none;letter-spacing:.4px;user-select:text;-webkit-user-select:text;width:100%;box-sizing:border-box}
+.lan-field input:focus{border-color:rgba(126,230,255,.65);box-shadow:0 0 0 2px rgba(90,200,255,.16)}
+.lan-field input::placeholder{color:#525b66}
+.lan-field small{font-size:10.5px;color:var(--dim)}
+.lan-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.lan-col{padding:13px 14px 14px;border-radius:9px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:flex;flex-direction:column;gap:10px;min-width:0}
+.lan-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid var(--line-soft);margin-bottom:2px}
+.lan-card-head b{font-size:15px;letter-spacing:.8px;color:#fff}
+.lan-card-head small{font-size:10.5px;color:var(--muted)}
+.lan-row{flex-direction:row;align-items:flex-end;gap:9px}
+.lan-row>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.lan-row .btn{flex:none;height:38px;padding:0 15px}
+.lan-host-info{padding:10px 11px;border-radius:7px;background:rgba(100,225,200,.06);border:1px solid rgba(110,230,205,.2);display:flex;flex-direction:column;gap:5px}
+.lan-host-addr{font-size:11.5px;color:var(--muted);line-height:1.5;word-break:break-all}
+.lan-host-addr b{color:#eef6f4;font-family:var(--mono);font-size:11.5px;letter-spacing:.2px;user-select:text;-webkit-user-select:text}
+.lan-fw{font-family:var(--font)!important}
+.lan-fw.lan-ok{color:var(--good)}
+.lan-fw.lan-bad{color:#ff9083}
+.lan-host-btns{display:flex;gap:7px;margin-top:3px}
+.lan-hint{font-size:11px;line-height:1.6;color:var(--dim);min-height:17px}
+.lan-rooms{display:flex;flex-direction:column;gap:6px;min-height:76px;max-height:150px;overflow-y:auto;padding:6px;border-radius:7px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.07)}
+.lan-empty{display:flex;align-items:center;justify-content:center;height:100%;min-height:62px;text-align:center;font-size:11px;line-height:1.55;color:var(--dim);padding:6px 8px}
+.lan-room{display:flex;align-items:center;gap:9px;width:100%;padding:7px 9px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#eef1f4;cursor:pointer;text-align:left;font-family:var(--font)}
+.lan-room:hover{background:rgba(100,220,255,.12);border-color:rgba(126,230,255,.45)}
+.lan-room span{font-size:13px;font-weight:600;letter-spacing:.4px}
+.lan-room small{flex:1;min-width:0;font-family:var(--mono);font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lan-room em{font-style:normal;font-size:10.5px;font-weight:600;color:#7ee6ff;border:1px solid rgba(126,230,255,.4);border-radius:4px;padding:2px 6px;flex:none}
+.lan-status{padding:9px 12px;border-radius:7px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);font-size:12px;color:#c8ced5;letter-spacing:.3px;line-height:1.5}
+.lan-status.lan-status-bad{color:#ff9c90;border-color:rgba(255,105,85,.4);background:rgba(255,80,64,.07)}
+
+/* HUD：局域网对战顶部进度条 */
+#wc-lan .wc-progress .bar i{background:linear-gradient(90deg,#39c9ff,#8fe8ff)}
+#wc-lan .wc-info small{color:#8fdcf5}
+#wc-lan .wc-lan-progress .wc-nums b{color:#a9ecff}
+
+/* HUD：攻击车出击面板（左侧） */
+#lan-panel{position:fixed;left:18px;top:206px;width:262px;padding:10px 10px 9px;z-index:22;display:flex;flex-direction:column;gap:7px}
+.lp-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lp-head span{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;letter-spacing:1.2px;color:#9fe8ff}
+.lp-head svg{width:14px;height:14px;color:#7ee6ff}
+.lp-head em{font-style:normal;font-family:var(--mono);font-size:10.5px;color:#9ccfdd;background:rgba(0,0,0,.3);padding:2px 6px;border-radius:4px;border:1px solid rgba(126,230,255,.22)}
+.lp-head em.bad{color:#ff9c90;border-color:rgba(255,100,80,.4)}
+.lp-vs{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--muted);letter-spacing:.3px}
+.lp-vs b{color:#fff;font-family:var(--mono);font-size:11px;font-weight:600}
+.lp-bar{height:5px;background:rgba(255,255,255,.09)}
+.lp-bar i{background:linear-gradient(90deg,#39c9ff,#8fe8ff);transition:width .25s ease}
+.lp-units{display:flex;flex-direction:column;gap:5px}
+.lp-unit{display:flex;align-items:center;gap:7px;width:100%;padding:5px 7px 5px 6px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#eef1f4;cursor:pointer;text-align:left;font-family:var(--font);transition:background .12s,border-color .12s,opacity .12s}
+.lp-unit:hover{background:rgba(255,255,255,.1);border-color:var(--uc,#7ee6ff)}
+.lp-unit:active{transform:translateY(1px)}
+.lp-unit.poor{opacity:.48;filter:grayscale(.4)}
+.lp-key{flex:none;min-width:24px;text-align:center;font-family:var(--mono);font-size:9px;font-weight:600;color:#0c1218;background:var(--uc,#7ee6ff);border-radius:3px;padding:2px 3px;letter-spacing:.2px}
+.lp-unit-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.lp-unit-body b{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.2px}
+.lp-unit-body small{font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lp-cost{flex:none;font-family:var(--mono);font-size:10.5px;font-weight:600;color:#ffcf8a}
+.lp-foot{display:flex;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--line-soft);font-size:10px;color:var(--muted)}
+.lp-foot b{color:#e9f2f5;font-family:var(--mono);font-size:10.5px;font-weight:600}
+
+@media (max-width:1360px){
+  .lan-cols{grid-template-columns:1fr}
+  .lan-dialog{width:min(620px,94vw);max-height:90vh}
+  .lan-rooms{max-height:110px}
+  #lan-panel{width:238px;top:200px}
+}

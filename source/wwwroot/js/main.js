@@ -8,8 +8,9 @@ import { UI } from './ui.js';
 import { CameraRig } from './camera.js';
 import { QualityManager, QUALITY_PRESETS } from './quality.js';
 import { SECURITY_CONFIG } from './security.js';
-import { TOWERS, TOWER_ORDER } from './config.js';
+import { TOWERS, TOWER_ORDER, ENEMIES, PATH_POINTS } from './config.js';
 import { getTowerTemplate, getCommonBase, getBaseAccent } from './towers.js';
+import { LANManager, LAN, LAN_UNITS, LAN_UNIT_MAP } from './lan.js';
 
 const SETTINGS_KEY = 'ironveil-settings-v1';
 const ROMAN = ['I', 'II', 'III'];
@@ -133,6 +134,8 @@ class IronveilApp {
       scene: this.scene, world: this.world, vfx: this.vfx, audio: this.audio,
       mats: this.world.mats, env: this.world.env,
     });
+    this.lan = new LANManager(this);
+    this.game.onLanCoreDamage = (dmg, hp) => { if (this.lan) this.lan.onLocalCoreDamaged(dmg, hp); };
     this.quality = new QualityManager(this);
     this.ui = new UI(this);
     this.game.ui = this.ui;
@@ -287,6 +290,7 @@ class IronveilApp {
   _onKeyDown(e) {
     if (e.code === 'F11') { e.preventDefault(); this.toggleFullscreen(); return; }
     if (e.defaultPrevented) return;
+    if (e.key === 'Escape' && this.ui.isLanModalOpen()) { e.preventDefault(); this.ui.closeLanModal(); return; }
     if (this.ui.modalOpen() || this.ui.isSettingsOpen()) return;
     const t = e.target, tag = t && t.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -321,6 +325,11 @@ class IronveilApp {
     if (this.paused) return;
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) this.callNextWave(); return; }
     if (e.key >= '1' && e.key <= '9') { if (!e.repeat) this.toggleBuildType(TOWER_ORDER[Number(e.key) - 1]); return; }
+    if (this.game.mode === 'lan' && /^F[1-5]$/.test(e.key)) {
+      e.preventDefault();
+      if (!e.repeat) this.deployAttackCar(LAN_UNITS[Number(e.key.slice(1)) - 1].id);
+      return;
+    }
     switch (code) {
       case 'KeyU': if (!e.repeat) this.attemptUpgradeSelected(); break;
       case 'KeyX': case 'Delete': if (!e.repeat) this.attemptSellSelected(); break;
@@ -377,8 +386,111 @@ class IronveilApp {
     this._blur();
   }
 
+  // ============================================================ LAN 1V1 对战
+  startLanMatch(isGuest = false) {
+    if (!this.lan) return;
+    const peer = this.lan.peerName || '对手';
+    this.ensureAudio();
+    this.ui.closeLanModal(true);
+    this.ui.hideStart();
+    this.ui.resetForNewRun();
+    this.ui.showHud();
+    this.rig.startPlay(false);
+    this.game.lan.peerName = peer;
+    this.game.startGame('lan');
+    this.state = this.game.state;
+    this.paused = false; this.keys.clear(); this.drag = null;
+    this.lan.inMatch = true;
+    this.lan.opponentCoreHp = LAN.coreHp;
+    this.lan.incomingCount = 0;
+    this.lan.hitsOnOpponent = 0;
+    this.lan.iWantRematch = false;
+    this.lan.peerWantsRematch = false;
+    this.lan.peerLeft = false;
+    this.lan.error = '';
+    this.lan.startPing();
+    this.quality._resetMeasurements(12);
+    this.quality.governorCooldownUntil = performance.now() + 1400;
+    this.ui.syncHud();
+    this.ui.updateDevUI();
+    this.ui.refreshLanLobby();
+    this._blur();
+  }
+
+  // 派出攻击车：扣除信用点，通过局域网通知对手生成
+  deployAttackCar(unitId) {
+    const unit = LAN_UNIT_MAP[unitId];
+    if (!unit) return;
+    const g = this.game, lan = this.lan;
+    if (!g || g.mode !== 'lan' || g.state !== 'playing') return;
+    if (this.paused) { this.ui.toast('暂停中无法派出攻击车', 'warn'); return; }
+    if (this.ui.modalOpen()) return;
+    if (!lan || !lan.connected || lan.peerLeft) { this.ui.toast('与对手的连接已断开，无法派出攻击车', 'bad'); return; }
+    if (!g.dev.infiniteCredits && g.credits < unit.cost) {
+      this.ui.toast(`信用点不足：${unit.name} 需要 ${unit.cost}，还差 ${unit.cost - Math.floor(g.credits)}`, 'warn');
+      this.audio.play('error');
+      return;
+    }
+    if (!g.spend(unit.cost)) { this.ui.toast('信用点不足', 'warn'); return; }
+    g.stats.creditsSpent += unit.cost;
+    lan.attacksSent += 1; g.lan.attacksSent = lan.attacksSent;
+    if (!lan.send({ op: 'attack', unit: unit.id, n: 1 })) {
+      // 发送失败时退还信用点，避免白白损失
+      g.addCredits(unit.cost); g.stats.creditsSpent = Math.max(0, g.stats.creditsSpent - unit.cost);
+      lan.attacksSent = Math.max(0, lan.attacksSent - 1); g.lan.attacksSent = lan.attacksSent;
+      this.ui.toast('发送失败：与对手的连接已断开', 'bad');
+      return;
+    }
+    const sx = PATH_POINTS[0][0], sz = PATH_POINTS[0][1];
+    this.vfx.spawnRing(new THREE.Vector3(sx, 1.4, sz), 5.5, { color: [0.6, 1.8, 2.6], opacity: 0.8, life: 0.7 });
+    this.audio.play('missile', 0.6);
+    this.ui.toast(`已派出 ${unit.name}（−${unit.cost}）→ 正在突袭 ${lan.peerName || '对手'} 基地`, 'info');
+    this.ui.syncHud();
+  }
+
+  // 对手派出的攻击车抵达本方公路入口：生成敌方单位冲向本方核心
+  onLanIncomingAttack(unit, n = 1) {
+    const g = this.game, lan = this.lan;
+    if (!g || g.mode !== 'lan' || g.state !== 'playing' || !lan || !lan.inMatch) return;
+    const def = ENEMIES[unit];
+    if (!def) return;
+    const count = Math.max(1, Math.min(4, Number(n) || 1));
+    const hpScale = 1 + g.lan.elapsed * LAN.hpGrowthPerSec;
+    lan.incomingCount += count;
+    for (let i = 0; i < count; i++) {
+      const lane = count === 1 ? 0 : (i - (count - 1) / 2) * 0.9;
+      g.spawnEnemy(unit, { wave: 1, hpScale, lane });
+    }
+    if (unit === 'boss') {
+      this.ui.showBanner('敌方要塞来袭', `${lan.peerName || '对手'} 派出了利维坦要塞 —— 集中所有火力！`, 'boss');
+      this.audio.play('boss');
+    } else if (count >= 2) {
+      this.ui.showBanner(`敌方 ${def.name} ×${count} 来袭`, '攻击车已进入公路，尽快拦截', 'wave');
+      this.audio.play('waveStart', 0.7);
+    } else {
+      this.ui.toast(`敌方攻击车来袭：${def.name}`, 'warn');
+      this.audio.play('waveStart', 0.55);
+    }
+    this.ui.syncHud();
+  }
+
+  // 对手核心被击毁（或对手离开被判负）
+  onLanOpponentDead(byLeave = false) {
+    const g = this.game;
+    if (!g || g.mode !== 'lan' || g.state !== 'playing') return;
+    g.lan.byLeave = !!byLeave;
+    g.endGame(true);
+    if (!byLeave) this.ui.toast(`${this.lan ? this.lan.peerName : '对手'} 的基地核心已被摧毁 · 胜利！`, 'good');
+  }
+
   restartGame() {
     if (this.state === 'menu') { this.startFromMenu(); return; }
+    if (this.game.mode === 'lan') {
+      if (this.lan && this.lan.inMatch && this.lan.connected) { this.lan.requestRematch(); return; }
+      this.ui.toast(this.lan && this.lan.peerLeft ? '对手已离开，无法再战 · 返回主菜单' : '与对手的连接已断开 · 返回主菜单', 'warn');
+      this.returnToMenu();
+      return;
+    }
     this.ensureAudio();
     this.paused = false; this.keys.clear(); this.drag = null;
     this.ui.resetForNewRun();
@@ -395,6 +507,7 @@ class IronveilApp {
   }
 
   returnToMenu() {
+    if (this.lan) this.lan.onLocalExit();
     this.paused = false; this.keys.clear(); this.drag = null;
     this.game.toMenu();
     this.state = 'menu';

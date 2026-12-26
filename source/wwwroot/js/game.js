@@ -5,6 +5,7 @@ import {
 } from './config.js';
 import { Tower, Enemy } from './entities.js';
 import { Merger, addCyl, addBox, addSphere } from './geometry.js';
+import { LAN } from './lan.js';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -25,6 +26,9 @@ export class Game {
     this.selectedTower = null; this.buildType = null;
     this.time = 0; this.playTime = 0; this.speed = 1;
     this.dev = { unlocked: false, infiniteCredits: false, coreInvincible: false, damageMult: 1, freezeEnemies: false, oneHitKill: false, rapidFire: false, autoWave: false, hideHud: false };
+    // 局域网 1V1 对战运行时状态
+    this.lan = { peerName: '', elapsed: 0, incomeAcc: 0, attacksSent: 0, byLeave: false };
+    this.onLanCoreDamage = null;
     this.seed = 987654321;
     this.rand = () => { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; };
     this.stats = this._freshStats();
@@ -110,17 +114,23 @@ export class Game {
 
   startGame(mode = this.mode || 'campaign') {
     this.resetEntities();
-    this.mode = mode === 'endless' ? 'endless' : 'campaign';
+    this.mode = mode === 'endless' ? 'endless' : (mode === 'lan' ? 'lan' : 'campaign');
+    const isLan = this.mode === 'lan';
     this._newRecord = false;
-    this.state = 'playing'; this.phase = 'prep';
-    this.wave = 0; this.credits = WORLD.startingCredits; this.coreHp = this.maxCoreHp = WORLD.coreHp;
-    this.prepTimer = WORLD.prepFirst; this.queue = []; this.spawnIndex = 0; this.waveTime = 0;
+    this.state = 'playing'; this.phase = isLan ? 'lan' : 'prep';
+    this.wave = 0;
+    this.credits = isLan ? LAN.startingCredits : WORLD.startingCredits;
+    this.coreHp = this.maxCoreHp = isLan ? LAN.coreHp : WORLD.coreHp;
+    this.prepTimer = isLan ? 0 : WORLD.prepFirst; this.queue = []; this.spawnIndex = 0; this.waveTime = 0;
     this.playTime = 0; this.speed = 1;
     this.stats = this._freshStats();
+    this.lan.elapsed = 0; this.lan.incomeAcc = 0; this.lan.attacksSent = 0; this.lan.byLeave = false;
     this.dev.infiniteCredits = false; this.dev.coreInvincible = false; this.dev.damageMult = 1;
     this.dev.freezeEnemies = false; this.dev.oneHitKill = false; this.dev.rapidFire = false; this.dev.autoWave = false;
     if (this.ui) {
-      if (this.isEndless()) {
+      if (isLan) {
+        this.ui.showBanner('局域网对战 · 开战', `对手 ${this.lan.peerName || '指挥官'} 已就位 · 派攻击车摧毁敌方基地，用防御车守住己方核心`, 'wave');
+      } else if (this.isEndless()) {
         this.ui.showBanner('无限模式 · 无尽攻势', '敌军规模与强度持续攀升 · 每 5 波迎战陆行要塞', 'wave');
       } else {
         this.ui.showBanner('防线已接管', '在道路两侧部署防御塔，抵挡 12 波装甲集群', 'info');
@@ -128,7 +138,7 @@ export class Game {
       this.ui.syncAll();
     }
     this.audio.play('ui');
-    this.audio.setMusicPhase('prep');
+    this.audio.setMusicPhase(isLan ? 'wave' : 'prep');
   }
 
   restart() { this.startGame(this.mode); }
@@ -223,6 +233,7 @@ export class Game {
 
   getSummary(victory) {
     const endless = this.isEndless();
+    const lanMode = this.mode === 'lan';
     const wavesCleared = this.stats.wavesCleared;
     return {
       victory, mode: this.mode, wave: this.wave, wavesCleared, totalWaves: WAVES.length,
@@ -230,7 +241,8 @@ export class Game {
       kills: this.stats.kills, leaked: this.stats.leaked, coreHp: this.coreHp,
       creditsEarned: this.stats.creditsEarned, creditsSpent: this.stats.creditsSpent,
       towersBuilt: this.stats.towersBuilt, towersAlive: this.towers.length,
-      score: Math.round(this.stats.score + (endless ? wavesCleared * 150 + (this._newRecord ? 300 : 0) : (victory ? 500 + this.coreHp * 8 + Math.max(0, 900 - this.playTime) : 0))),
+      peerName: this.lan.peerName || '对手', attacksSent: this.lan.attacksSent || 0, peerLeft: !!this.lan.byLeave,
+      score: Math.round(this.stats.score + (lanMode ? this.stats.kills * 25 + this.stats.coreDamage * 10 + this.lan.attacksSent * 30 : (endless ? wavesCleared * 150 + (this._newRecord ? 300 : 0) : (victory ? 500 + this.coreHp * 8 + Math.max(0, 900 - this.playTime) : 0)))),
       damage: Math.round(this.stats.damage), time: this.playTime, speed: this.speed,
     };
   }
@@ -240,16 +252,28 @@ export class Game {
     if (this.state !== 'playing') return;
     this.time += dt; this.playTime += dt;
 
-    if (this.phase === 'prep') {
-      if (this.dev.autoWave) this.prepTimer = 0;
-      this.prepTimer -= dt;
-      if (this.prepTimer <= 0) { this.prepTimer = 0; this.startWave(); }
-    }
-    if (this.phase === 'wave') {
-      this.waveTime += dt;
-      while (this.spawnIndex < this.queue.length && this.queue[this.spawnIndex].time <= this.waveTime) {
-        const s = this.queue[this.spawnIndex++];
-        this.spawnEnemy(s.type, { wave: this.wave, hpScale: s.hpScale, lane: s.lane, scale: s.scale, name: s.name });
+    if (this.mode === 'lan') {
+      // 局域网 1V1：无固定波次，持续补给；敌军只来自对手派出的攻击车
+      this.lan.elapsed += dt;
+      this.lan.incomeAcc += dt * LAN.baseIncome;
+      if (this.lan.incomeAcc >= 1) {
+        const gain = Math.floor(this.lan.incomeAcc);
+        this.lan.incomeAcc -= gain;
+        this.addCredits(gain);
+        this.stats.creditsEarned += gain;
+      }
+    } else {
+      if (this.phase === 'prep') {
+        if (this.dev.autoWave) this.prepTimer = 0;
+        this.prepTimer -= dt;
+        if (this.prepTimer <= 0) { this.prepTimer = 0; this.startWave(); }
+      }
+      if (this.phase === 'wave') {
+        this.waveTime += dt;
+        while (this.spawnIndex < this.queue.length && this.queue[this.spawnIndex].time <= this.waveTime) {
+          const s = this.queue[this.spawnIndex++];
+          this.spawnEnemy(s.type, { wave: this.wave, hpScale: s.hpScale, lane: s.lane, scale: s.scale, name: s.name });
+        }
       }
     }
 
@@ -653,6 +677,8 @@ export class Game {
     if (!this.dev.coreInvincible && this.ui) this.ui.flashDamage();
     this.removeEnemy(e);
     if (this.ui) this.ui.syncHud();
+    // 局域网对战：攻击车撞上己方核心 → 回传战报给对手（含击杀通知）
+    if (this.mode === 'lan' && this.onLanCoreDamage) this.onLanCoreDamage(dmg, this.coreHp);
     if (this.coreHp <= 0) this.endGame(false);
   }
 

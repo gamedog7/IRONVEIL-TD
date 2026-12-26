@@ -100,6 +100,7 @@ internal sealed class MainForm : Form
     private FormWindowState _prevState = FormWindowState.Normal;
     private Rectangle _prevBounds;
     private bool _initStarted;
+    private LanBridge _lan;
 
     public MainForm(string payloadDir, string userDataDir)
     {
@@ -208,6 +209,7 @@ internal sealed class MainForm : Form
             s.IsBuiltInErrorPageEnabled = true;
 
             core.WebMessageReceived += OnWebMessageReceived;
+            _lan = new LanBridge(payload => PostToWeb(payload));
             core.NavigationStarting += (_, ev) =>
             {
                 if (!ev.Uri.StartsWith($"https://{PayloadManager.VirtualHostName}/", StringComparison.OrdinalIgnoreCase))
@@ -269,9 +271,67 @@ internal sealed class MainForm : Form
                 case "toggleFullscreen":
                     ToggleFullscreen();
                     break;
+                case "lanHost":
+                    {
+                        int port = ReadInt(doc.RootElement, "port", LanBridge.DefaultPort);
+                        string name = ReadString(doc.RootElement, "name", "IRONVEIL 房间");
+                        _lan?.Host(port, name);
+                        break;
+                    }
+                case "lanDiscover":
+                    _lan?.Discover();
+                    break;
+                case "lanJoin":
+                    {
+                        string ip = ReadString(doc.RootElement, "ip", "");
+                        int port = ReadInt(doc.RootElement, "port", LanBridge.DefaultPort);
+                        if (ip.Length > 0) _lan?.Join(ip, port);
+                        break;
+                    }
+                case "lanSend":
+                    {
+                        if (doc.RootElement.TryGetProperty("data", out var dataEl))
+                        {
+                            string raw = dataEl.ValueKind == JsonValueKind.String ? (dataEl.GetString() ?? "") : dataEl.GetRawText();
+                            _lan?.Send(raw);
+                        }
+                        break;
+                    }
+                case "lanClose":
+                    _lan?.Close();
+                    break;
             }
         }
         catch (Exception ex) { AppPaths.Log("web message error: " + ex.Message); }
+    }
+
+    private static string ReadString(JsonElement el, string name, string fallback)
+        => el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? fallback) : fallback;
+
+    private static int ReadInt(JsonElement el, string name, int fallback)
+        => el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : fallback;
+
+    /// <summary>任意线程 → UI 线程：把 LAN 宿主事件以 JSON 形式投递给页面（window.chrome.webview message）。</summary>
+    private void PostToWeb(object payload)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        string json;
+        try { json = JsonSerializer.Serialize(payload); } catch { return; }
+        try
+        {
+            if (InvokeRequired) BeginInvoke(new Action(() => PostToWebJson(json)));
+            else PostToWebJson(json);
+        }
+        catch { /* 窗口关闭过程中忽略 */ }
+    }
+
+    private void PostToWebJson(string json)
+    {
+        try
+        {
+            if (!IsDisposed && _web?.CoreWebView2 != null) _web.CoreWebView2.PostWebMessageAsJson(json);
+        }
+        catch { /* WebView 可能已销毁 */ }
     }
 
     private void ToggleFullscreen()
@@ -297,6 +357,8 @@ internal sealed class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        try { _lan?.Dispose(); } catch { /* ignore */ }
+        _lan = null;
         try { _web?.Dispose(); } catch { /* ignore */ }
         base.OnFormClosed(e);
     }

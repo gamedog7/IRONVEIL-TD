@@ -1,5 +1,6 @@
 // UI layer: HUD, build bar, side panel, health bars, modals, settings and developer console.
 import { TOWERS, TOWER_ORDER, WAVES, ENEMIES, getWaveConfig } from './config.js';
+import { LAN, LAN_UNITS, LAN_UNIT_MAP } from './lan.js';
 
 const $ = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -9,6 +10,7 @@ const TOWER_ICON = { vulcan: 'i-t-vulcan', mortar: 'i-t-mortar', railgun: 'i-t-r
 const QUALITY_NAMES = { ultra: '极致', high: '高', balanced: '均衡', performance: '性能', low: '流畅' };
 const texLabel = (res) => (res >= 4096 ? '4K' : res >= 2048 ? '2K' : res >= 1024 ? '1K' : '512');
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(sec));
@@ -93,6 +95,11 @@ export class UI {
     this.devRibbon = $('dev-ribbon');
     this.devModal = $('dev-modal');
     this.settingsModal = $('settings-modal');
+    this.lanModal = $('lan-modal');
+    this.lanPanel = $('lan-panel');
+    this.lanUnitsEl = $('lan-units');
+    this._lanUnitsBuilt = false;
+    this._lanRoomSig = '';
     this.pauseScreen = $('pause-screen');
     this.resultScreen = $('result-screen');
     this.startScreen = $('start-screen');
@@ -121,6 +128,7 @@ export class UI {
   _init() {
     this._buildCards();
     this._buildStatics();
+    this._buildLanUnits();
     this._bind();
     this._syncSettingsControls();
     this.refreshStartMeta();
@@ -160,6 +168,14 @@ export class UI {
       wcPrepLabel: $('wc-prep-label'), wcPrepName: $('wc-prep-name'), wcTimer: $('wc-timer'), btnCallWave: $('btn-call-wave'), wcBonus: $('wc-bonus'),
       wcWaveLabel: $('wc-wave-label'), wcWaveName: $('wc-wave-name'), wcRemaining: $('wc-remaining'), wcSpawned: $('wc-spawned'), wcProgressFill: $('wc-progress-fill'),
       creditsText: $('credits-text'), creditPill: this.hud.querySelector('.credit-pill'),
+      coreMaxLabel: this.hud.querySelector('.core-label em'),
+      btnStartLan: $('btn-start-lan'), lanModalClose: this.lanModal ? this.lanModal.querySelector('[data-close="lan-modal"]') : null,
+      lanUnavailable: $('lan-unavailable'), lanName: $('lan-name'), lanRoomName: $('lan-room-name'), lanPort: $('lan-port'),
+      btnLanHost: $('btn-lan-host'), lanHostInfo: $('lan-host-info'), lanHostAddr: $('lan-host-addr'), lanHostStatus: $('lan-host-status'), lanFwStatus: $('lan-fw-status'),
+      btnLanCopy: $('btn-lan-copy'), btnLanHostStop: $('btn-lan-host-stop'), btnLanDiscover: $('btn-lan-discover'), lanRooms: $('lan-rooms'),
+      lanDiscoverHint: $('lan-discover-hint'), lanJoinAddr: $('lan-join-addr'), btnLanJoin: $('btn-lan-join'), lanStatusBar: $('lan-status-bar'),
+      wcLan: $('wc-lan'), wcLanName: $('wc-lan-name'), wcLanHp: $('wc-lan-hp'), wcLanTime: $('wc-lan-time'), wcLanFill: $('wc-lan-fill'),
+      lpPing: $('lp-ping'), lpPeer: $('lp-peer'), lpOppHp: $('lp-opp-hp'), lpOppFill: $('lp-opp-fill'), lpIncoming: $('lp-incoming'), lpIncome: $('lp-income'),
       fpsPill: $('fps-pill'), fpsDot: $('fps-dot'), fpsText: $('fps-text'), perfModeText: $('perf-mode-text'),
       btnPause: $('btn-pause'), btnSettings: $('btn-settings'), btnDev: $('btn-dev'),
       bossBar: $('boss-bar'), bossName: $('boss-name'), bossHpText: $('boss-hp-text'), bossFill: $('boss-fill'),
@@ -205,6 +221,8 @@ export class UI {
     on(this.elements.btnStartEndless, () => a.startFromMenu('endless'));
     on(this.elements.btnSettingsStart, () => this.openSettings());
     on(this.elements.btnDevStart, () => this.openDevFlow());
+    on(this.elements.btnStartLan, () => this.openLanModal());
+    this._bindLan();
 
     on(this.elements.btnResume, () => a.setPaused(false));
     on(this.elements.btnRestartPause, () => a.restartGame());
@@ -504,7 +522,279 @@ export class UI {
 
   isSettingsOpen() { return !this.settingsModal.classList.contains('hidden'); }
   isDevModalOpen() { return !this.devModal.classList.contains('hidden'); }
-  modalOpen() { return this.isSettingsOpen() || this.isDevModalOpen(); }
+  isLanModalOpen() { return !!this.lanModal && !this.lanModal.classList.contains('hidden'); }
+  modalOpen() { return this.isSettingsOpen() || this.isDevModalOpen() || this.isLanModalOpen(); }
+
+  // ------------------------------------------------------------ LAN 1V1 lobby
+  _bindLan() {
+    const e = this.elements, lan = this.app.lan;
+    if (!e.lanName || !this.lanModal) return;
+    const playSfx = () => this.app.audio?.play('ui');
+    const hostStart = () => {
+      if (!lan) return;
+      if (lan.state === 'hosting' || lan.state === 'connected') return;
+      lan.setName(e.lanName.value);
+      const port = Number(e.lanPort.value) || LAN.defaultPort;
+      if (!Number.isFinite(port) || port < 1024 || port > 65535) { this.toast('端口需在 1024–65535 之间', 'warn'); return; }
+      lan.hostRoom(port, (e.lanRoomName.value || '').trim() || `${lan.displayName} 的房间`);
+    };
+    const doJoin = () => {
+      if (!lan || !lan.available) return;
+      if (lan.state === 'hosting' || lan.state === 'joining' || lan.state === 'connected') return;
+      lan.setName(e.lanName.value);
+      let raw = (e.lanJoinAddr.value || '').trim();
+      if (!raw) { this.toast('请输入主机地址（如 192.168.1.23:47100），或从上方房间列表选择', 'warn'); return; }
+      let ip = raw, port = LAN.defaultPort;
+      const m = raw.match(/^([^:]+):(\d{2,5})$/);
+      if (m) { ip = m[1]; port = Number(m[2]); }
+      lan.joinRoom(ip, port);
+    };
+    if (e.btnLanHost) e.btnLanHost.addEventListener('click', () => { playSfx(); hostStart(); });
+    if (e.btnLanJoin) e.btnLanJoin.addEventListener('click', () => { playSfx(); doJoin(); });
+    if (e.btnLanDiscover) e.btnLanDiscover.addEventListener('click', () => {
+      playSfx();
+      if (!lan) return;
+      lan.error = '';
+      lan.rooms = []; this._lanRoomSig = '';
+      if (e.lanDiscoverHint) e.lanDiscoverHint.textContent = '正在搜索局域网房间…（约 1 秒）';
+      lan.discover();
+    });
+    if (e.btnLanHostStop) e.btnLanHostStop.addEventListener('click', () => {
+      playSfx();
+      if (!lan) return;
+      lan.leaveRoom();
+      this.toast('房间已关闭', 'info');
+    });
+    if (e.btnLanCopy) e.btnLanCopy.addEventListener('click', () => {
+      playSfx();
+      const addr = e.lanHostAddr ? (e.lanHostAddr.dataset.copy || e.lanHostAddr.textContent || '') : '';
+      if (!addr) return;
+      const done = () => this.toast(`已复制主机地址：${addr}`, 'good');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(addr).then(done).catch(() => this._legacyCopy(addr) && done());
+      } else if (this._legacyCopy(addr)) done();
+    });
+    if (e.lanName) {
+      e.lanName.addEventListener('change', () => { if (lan) lan.setName(e.lanName.value); });
+      e.lanName.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); e.lanName.blur(); } });
+    }
+    if (e.lanRoomName) e.lanRoomName.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); hostStart(); } });
+    if (e.lanJoinAddr) e.lanJoinAddr.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); doJoin(); } });
+    if (e.lanPort) e.lanPort.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); hostStart(); } });
+    if (e.lanRooms) e.lanRooms.addEventListener('click', (ev) => {
+      const b = ev.target.closest('.lan-room');
+      if (!b || !lan) return;
+      const r = (lan.rooms || [])[Number(b.dataset.idx)];
+      if (!r) return;
+      playSfx();
+      lan.setName(e.lanName.value);
+      lan.joinRoom(r.ip, r.port);
+    });
+    if (e.lanModalClose) e.lanModalClose.addEventListener('click', () => { playSfx(); this.closeLanModal(); });
+    const back = this.lanModal.querySelector('.modal-backdrop');
+    if (back) back.addEventListener('click', () => this.closeLanModal());
+    // 大厅内每 4 秒自动刷新附近房间
+    this._lanDiscoverTimer = setInterval(() => {
+      if (!lan || !lan.available || !this.isLanModalOpen()) return;
+      if (lan.state === 'joining' || lan.state === 'connected' || lan.inMatch) return;
+      lan.discover();
+    }, 4000);
+  }
+
+  _legacyCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (err) { return false; }
+  }
+
+  openLanModal() {
+    const e = this.elements, lan = this.app.lan;
+    if (!lan || !this.lanModal) return;
+    if (this.app.state !== 'menu') return;
+    if (!e.lanName.value) e.lanName.value = lan.displayName;
+    if (!e.lanRoomName.value) e.lanRoomName.value = `${lan.displayName} 的房间`;
+    if (!e.lanPort.value) e.lanPort.value = String(LAN.defaultPort);
+    this.lanModal.classList.remove('hidden');
+    this._blurActive();
+    this.refreshLanLobby();
+    if (lan.available && (lan.state === 'idle' || lan.state === 'hosting')) {
+      lan.rooms = []; this._lanRoomSig = '';
+      if (e.lanDiscoverHint) e.lanDiscoverHint.textContent = '正在搜索局域网房间…（约 1 秒）';
+      lan.discover();
+    }
+  }
+
+  closeLanModal(silent = false) {
+    if (!this.lanModal || this.lanModal.classList.contains('hidden')) return;
+    this.lanModal.classList.add('hidden');
+    this._blurActive();
+    if (silent) return;
+    const lan = this.app.lan;
+    if (!lan) return;
+    // 客机：正在连接 / 已连接但未开局时关闭 → 断开；主机：房间保持在后台运行，可随时重新打开面板查看
+    if (lan.state === 'joining' || (lan.state === 'connected' && lan.role === 'guest' && !lan.inMatch)) lan.leaveRoom(true);
+    this.refreshLanLobby();
+  }
+
+  refreshLanLobby() {
+    const e = this.elements, lan = this.app.lan;
+    if (!lan || !this.lanModal) return;
+    if (e.lanUnavailable) e.lanUnavailable.classList.toggle('hidden', lan.available);
+    if (e.lanName && document.activeElement !== e.lanName && !e.lanName.value) e.lanName.value = lan.displayName;
+
+    const hosting = lan.role === 'host' && (lan.state === 'hosting' || lan.state === 'connected');
+    const joining = lan.state === 'joining';
+    const connected = lan.state === 'connected';
+
+    if (e.btnLanHost) {
+      e.btnLanHost.disabled = hosting || joining || connected;
+      const s = e.btnLanHost.querySelector('span');
+      if (s) s.textContent = hosting ? '房间运行中' : (joining ? '连接中…' : '创建房间');
+    }
+    if (e.btnLanJoin) {
+      e.btnLanJoin.disabled = hosting || joining || connected;
+      const s = e.btnLanJoin.querySelector('span');
+      if (s) s.textContent = joining ? '连接中…' : (connected && lan.role === 'guest' ? '已连接' : '连接');
+    }
+    if (e.btnLanDiscover) {
+      e.btnLanDiscover.disabled = !lan.available || joining || (connected && lan.role === 'guest');
+      const s = e.btnLanDiscover.querySelector('span');
+      if (s) s.textContent = (connected && lan.role === 'guest') ? '已连接房间' : '搜索局域网房间';
+    }
+
+    // 主机信息
+    const info = lan.hostInfo;
+    if (e.lanHostInfo) e.lanHostInfo.classList.toggle('hidden', !(hosting && info));
+    if (hosting && info) {
+      const port = Number(info.port) || LAN.defaultPort;
+      const addrs = Array.isArray(info.addresses) ? info.addresses : [];
+      const all = addrs.length ? addrs.map((a) => `${a}:${port}`) : [];
+      const txt = all.length ? all.join('  /  ') : `未检测到局域网地址（端口 ${port}）`;
+      if (e.lanHostAddr.textContent !== txt) e.lanHostAddr.textContent = txt;
+      e.lanHostAddr.dataset.copy = all.length ? `${addrs[0]}:${port}` : '';
+      let hs = '等待对手加入…（请把上面的地址告诉对手）';
+      if (connected || lan.inMatch) hs = lan.peerName ? `对手已连接：${lan.peerName}` : '对手已接入，正在握手…';
+      if (e.lanHostStatus.textContent !== hs) e.lanHostStatus.textContent = hs;
+    }
+
+    // 防火墙状态
+    if (e.lanFwStatus) {
+      const fw = lan.firewall;
+      let fwTxt = '尚未检查', fwCls = '';
+      if (fw) {
+        switch (fw.status) {
+          case 'checking': fwTxt = '正在检查防火墙规则…'; break;
+          case 'already': fwTxt = '规则已存在 · 入站已放行'; fwCls = 'ok'; break;
+          case 'allowed': fwTxt = '已自动放行（TCP 47100–47119 / UDP 47101）'; fwCls = 'ok'; break;
+          case 'denied': fwTxt = 'UAC 未同意，放行被拒绝 · 请在系统防火墙中手动允许，或以管理员身份运行'; fwCls = 'bad'; break;
+          default: fwTxt = fw.message || '防火墙配置失败'; fwCls = 'bad'; break;
+        }
+      }
+      if (e.lanFwStatus.textContent !== fwTxt) e.lanFwStatus.textContent = fwTxt;
+      e.lanFwStatus.classList.toggle('lan-ok', fwCls === 'ok');
+      e.lanFwStatus.classList.toggle('lan-bad', fwCls === 'bad');
+    }
+
+    // 房间列表
+    if (e.lanRooms) {
+      const rooms = Array.isArray(lan.rooms) ? lan.rooms : [];
+      const sig = rooms.map((r) => `${r.ip}:${r.port}:${r.name}:${r.host}`).join('|') + `#${lan.state}#${lan.role}#${lan.available}`;
+      if (sig !== this._lanRoomSig) {
+        this._lanRoomSig = sig;
+        if (!lan.available) {
+          e.lanRooms.innerHTML = '<div class="lan-empty">桌面版中可用</div>';
+        } else if (!rooms.length) {
+          e.lanRooms.innerHTML = `<div class="lan-empty">${hosting ? '你正在主持房间 · 同一局域网的其他玩家会自动看到它' : '尚未搜索到房间 · 确认双方在同一 Wi-Fi / 局域网，或让主机把地址发给你手动连接'}</div>`;
+        } else {
+          e.lanRooms.innerHTML = rooms.map((r, i) => `<button class="lan-room" data-idx="${i}"><span class="lan-room-name">${escHtml(r.name || '未命名房间')}</span><small>${escHtml(r.host || '主机')} · ${escHtml(String(r.ip || ''))}:${Number(r.port) || LAN.defaultPort}</small><em>加入</em></button>`).join('');
+        }
+      }
+      if (e.lanDiscoverHint) {
+        const hint = joining || connected ? '' : (rooms.length ? `发现 ${rooms.length} 个房间 · 每 4 秒自动刷新` : '');
+        if (hint && e.lanDiscoverHint.textContent !== hint && !e.lanDiscoverHint.textContent.startsWith('正在搜索')) e.lanDiscoverHint.textContent = hint;
+      }
+    }
+
+    // 底部状态条
+    if (e.lanStatusBar) {
+      let st = '选择「创建房间」或「搜索局域网房间」开始 1V1 对战。';
+      let cls = '';
+      if (lan.error) { st = `⚠ ${lan.error}`; cls = 'bad'; }
+      else if (lan.state === 'hosting') st = lan.hostInfo ? `房间「${lan.roomName}」已开启 · 端口 ${lan.hostInfo.port} · 等待对手加入…` : '正在开启房间…';
+      else if (lan.state === 'joining') st = `正在连接 ${lan.joinTarget ? `${lan.joinTarget.ip}:${lan.joinTarget.port}` : '主机'} …`;
+      else if (lan.state === 'connected') st = lan.peerName ? `已连接对手：${lan.peerName} · 延迟 ${lan.latency} ms` : '链路已建立，正在握手…';
+      else if (lan.role === 'guest' && lan.peerLeft) { st = '对手已断开连接。'; cls = 'bad'; }
+      if (e.lanStatusBar.textContent !== st) e.lanStatusBar.textContent = st;
+      e.lanStatusBar.classList.toggle('lan-status-bad', cls === 'bad');
+    }
+
+    // 主菜单按钮副标题
+    if (e.btnStartLan) {
+      const sub = e.btnStartLan.querySelector('.endless-best');
+      if (sub) {
+        const t = !lan.available ? '仅桌面版可用' : hosting ? '房间开启中' : (connected ? '已连接对手' : '1v1 · 防火墙自动放行');
+        if (sub.textContent !== t) sub.textContent = t;
+      }
+    }
+  }
+
+  _buildLanUnits() {
+    const box = this.lanUnitsEl;
+    if (!box || this._lanUnitsBuilt) return;
+    box.innerHTML = LAN_UNITS.map((u) => {
+      const def = ENEMIES[u.id] || {};
+      return `<button class="lp-unit" data-unit="${u.id}" style="--uc:${u.accent}" title="${u.name} · ${u.role} · 命中核心 ${def.coreDamage || 0} 点伤害 / 耐久 ${def.hp || 0}">
+        <span class="lp-key">${u.key}</span>
+        <span class="lp-unit-body"><b>${u.name}</b><small>${def.coreDamage || 0} 核心伤害 · 耐久 ${def.hp || 0}</small></span>
+        <span class="lp-cost">◆ ${u.cost}</span>
+      </button>`;
+    }).join('');
+    box.addEventListener('click', (ev) => {
+      const b = ev.target.closest('.lp-unit');
+      if (!b) return;
+      this.app.audio?.play('ui');
+      this.app.deployAttackCar(b.dataset.unit);
+    });
+    this._lanUnitsBuilt = true;
+  }
+
+  updateLanHud() {
+    const g = this.game, e = this.elements, lan = this.app.lan;
+    if (!this.lanPanel) return;
+    const show = g.mode === 'lan' && g.state === 'playing';
+    this.lanPanel.classList.toggle('hidden', !show);
+    if (!show) return;
+    if (!lan) return;
+    this._buildLanUnits();
+    const peer = lan.peerName || g.lan.peerName || '对手';
+    const peerTxt = `对手 · ${peer}`;
+    if (e.lpPeer.textContent !== peerTxt) e.lpPeer.textContent = peerTxt;
+    const oppHp = Math.max(0, Math.round(lan.opponentCoreHp));
+    const hpTxt = `${oppHp} / ${LAN.coreHp}`;
+    if (e.lpOppHp.textContent !== hpTxt) e.lpOppHp.textContent = hpTxt;
+    e.lpOppFill.style.width = `${Math.max(0, Math.min(100, (oppHp / LAN.coreHp) * 100))}%`;
+    const pingTxt = lan.connected ? `${lan.latency} ms` : '已断开';
+    if (e.lpPing.textContent !== pingTxt) e.lpPing.textContent = pingTxt;
+    e.lpPing.classList.toggle('bad', !lan.connected);
+    const incTxt = String(lan.incomingCount || 0);
+    if (e.lpIncoming.textContent !== incTxt) e.lpIncoming.textContent = incTxt;
+    const inf = g.dev.infiniteCredits;
+    const incomeTxt = inf ? '无限补给' : `+${LAN.baseIncome}/秒`;
+    if (e.lpIncome.textContent !== incomeTxt) e.lpIncome.textContent = incomeTxt;
+    if (this.lanUnitsEl) {
+      for (const b of this.lanUnitsEl.children) {
+        const u = LAN_UNIT_MAP[b.dataset.unit];
+        if (!u) continue;
+        const poor = !inf && g.credits < u.cost;
+        if (b.classList.contains('poor') !== poor) b.classList.toggle('poor', poor);
+      }
+    }
+  }
 
   _blurActive() {
     const el = document.activeElement;
@@ -936,7 +1226,17 @@ export class UI {
     if (e.coreHpText.textContent !== hpTxt) e.coreHpText.textContent = hpTxt;
     e.coreHpFill.style.width = `${pct}%`;
     e.coreCard.classList.toggle('low', pct <= 30);
-    e.waveLabel.textContent = g.isEndless() ? `波次 ${pad2(g.wave)} · 无尽` : `波次 ${pad2(g.wave)} / ${WAVES.length}`;
+    if (e.coreMaxLabel) {
+      const mx = `/ ${Math.round(g.maxCoreHp)}`;
+      if (e.coreMaxLabel.textContent !== mx) e.coreMaxLabel.textContent = mx;
+    }
+    if (g.mode === 'lan') {
+      const lanTxt = `局域网对战 · 核心 ${Math.round(hp)}/${Math.round(g.maxCoreHp)}`;
+      if (e.waveLabel.textContent !== lanTxt) e.waveLabel.textContent = lanTxt;
+    } else {
+      const wl = g.isEndless() ? `波次 ${pad2(g.wave)} · 无尽` : `波次 ${pad2(g.wave)} / ${WAVES.length}`;
+      if (e.waveLabel.textContent !== wl) e.waveLabel.textContent = wl;
+    }
 
     // speeds & pause icon
     for (const b of e.speedBtns) b.classList.toggle('active', Number(b.dataset.speed) === g.speed);
@@ -965,11 +1265,12 @@ export class UI {
     if (g.state === 'playing') {
       const endless = g.isEndless();
       if (this.app.paused) txt = '战术暂停';
+      else if (g.mode === 'lan') txt = g.getBoss() ? '警告 · 敌方要塞来袭' : '局域网对战 · 交战中';
       else if (g.phase === 'prep') txt = g.wave === 0 ? (endless ? '无尽部署 · 准备中' : '部署阶段 · 准备中') : '部署阶段 · 下一波筹备';
       else if (g.phase === 'wave') txt = g.getBoss() ? '警告 · 首领交战中' : (endless ? `无尽交战中 · 第 ${g.wave} 波` : '交战中 · 防线运转');
       else txt = '作战结束';
-    } else if (g.state === 'won') txt = '任务完成 · 防线安全';
-    else if (g.state === 'lost') txt = g.isEndless() ? `无尽结束 · 坚守至第 ${g.wave} 波` : '核心失守';
+    } else if (g.state === 'won') txt = g.mode === 'lan' ? '对战胜利 · 敌方基地已摧毁' : '任务完成 · 防线安全';
+    else if (g.state === 'lost') txt = g.mode === 'lan' ? '核心失守 · 对局失败' : (g.isEndless() ? `无尽结束 · 坚守至第 ${g.wave} 波` : '核心失守');
     if (el.textContent !== txt) el.textContent = txt;
   }
 
@@ -977,7 +1278,27 @@ export class UI {
     const g = this.game, e = this.elements;
     const active = g.state === 'playing';
     e.waveControl.style.visibility = active ? 'visible' : 'hidden';
+    if (this.lanPanel) this.lanPanel.classList.toggle('hidden', !(active && g.mode === 'lan'));
     if (!active) return;
+    if (g.mode === 'lan') {
+      e.wcPrep.classList.add('hidden'); e.wcWave.classList.add('hidden');
+      if (e.wcLan) {
+        e.wcLan.classList.remove('hidden');
+        const lan = this.app.lan;
+        const peer = (lan && lan.peerName) || g.lan.peerName || '对手';
+        const nameTxt = `对手 · ${peer}`;
+        if (e.wcLanName.textContent !== nameTxt) e.wcLanName.textContent = nameTxt;
+        const oppHp = Math.max(0, Math.round(lan ? lan.opponentCoreHp : LAN.coreHp));
+        const hpTxt = `敌方核心 ${oppHp} / ${LAN.coreHp}`;
+        if (e.wcLanHp.textContent !== hpTxt) e.wcLanHp.textContent = hpTxt;
+        e.wcLanFill.style.width = `${Math.max(0, Math.min(100, (oppHp / LAN.coreHp) * 100))}%`;
+        const tTxt = fmtTime(g.lan.elapsed);
+        if (e.wcLanTime.textContent !== tTxt) e.wcLanTime.textContent = tTxt;
+      }
+      this.updateLanHud();
+      return;
+    }
+    if (e.wcLan) e.wcLan.classList.add('hidden');
     if (g.phase === 'prep') {
       e.wcPrep.classList.remove('hidden'); e.wcWave.classList.add('hidden');
       const nextWave = g.isEndless() ? g.wave + 1 : Math.min(g.wave + 1, WAVES.length);
@@ -1143,11 +1464,39 @@ export class UI {
   showResult(victory, summary) {
     const e = this.elements;
     const endless = summary.mode === 'endless';
-    const wonCampaign = victory && !endless;
-    e.resultCard.classList.toggle('defeat', !wonCampaign);
+    const lan = summary.mode === 'lan';
+    const wonCampaign = victory && !endless && !lan;
+    e.resultCard.classList.toggle('defeat', lan ? !victory : !wonCampaign);
     e.resultCard.classList.toggle('endless', endless);
     let cells;
-    if (endless) {
+    if (lan) {
+      const peer = summary.peerName || '对手';
+      const attacks = summary.attacksSent || 0;
+      const kills = Math.max(0, summary.kills || 0);
+      const hpLeft = Math.max(0, Math.round(summary.coreHp));
+      const pct = hpLeft / LAN.coreHp;
+      e.resultEyebrow.textContent = victory ? 'LAN VICTORY · 局域网对战胜利' : 'LAN DEFEAT · 局域网对战失败';
+      e.resultTitle.textContent = victory ? (summary.peerLeft ? '对手撤离 · 判定胜利' : '敌方基地已摧毁') : '己方核心已失守';
+      e.resultSub.textContent = victory
+        ? (summary.peerLeft
+          ? `${peer} 退出了战局，本局判定你获胜。`
+          : `你派出的攻击车击毁了 ${peer} 的基地核心，己方核心剩余 ${hpLeft} / ${LAN.coreHp}。`)
+        : `${peer} 的攻击车击穿了防线，己方核心归零。调整防御车布局，再战一场。`;
+      const grade = victory
+        ? (pct >= 0.85 ? 'S' : pct >= 0.55 ? 'A' : pct >= 0.25 ? 'B' : 'C')
+        : (kills >= 6 ? 'B' : kills >= 3 ? 'C' : 'D');
+      e.resultGrade.innerHTML = `<small>评级</small><b>${grade}</b>`;
+      cells = [
+        ['对战模式', '1V1 局域网'],
+        ['对手', escHtml(peer)],
+        ['剩余核心', `${hpLeft}<span>/ ${LAN.coreHp}</span>`],
+        ['歼灭来袭', fmtInt(kills)],
+        ['派出攻击车', `${attacks}<span>辆</span>`],
+        ['累计伤害', fmtInt(summary.damage)],
+        ['防御车', `${summary.towersAlive}<span>座 · 共 ${summary.towersBuilt}</span>`],
+        ['作战用时', fmtTime(summary.time)],
+      ];
+    } else if (endless) {
       const best = summary.endlessBest || summary.wavesCleared;
       e.resultEyebrow.textContent = summary.newRecord ? 'NEW RECORD · 无尽新纪录' : 'ENDLESS OVER · 无尽模式结束';
       e.resultTitle.textContent = `坚守至第 ${summary.wave} 波`;
@@ -1189,6 +1538,7 @@ export class UI {
     e.resultStats.innerHTML = cells.map(([k, v]) => `<div class="rs-cell"><small>${k}</small><b>${v}</b></div>`).join('');
     this.hideBanner();
     this.hideBossBar();
+    if (this.lanPanel) this.lanPanel.classList.add('hidden');
     this.resultScreen.classList.remove('hidden');
     setTimeout(() => e.btnAgain.focus({ preventScroll: true }), 30);
   }
@@ -1200,6 +1550,7 @@ export class UI {
     try { best = parseInt(localStorage.getItem('ironveil.endlessBest') || '0', 10) || 0; } catch (e) { best = 0; }
     el.textContent = best > 0 ? `最佳 ${best} 波` : '无尽挑战';
     el.classList.toggle('has-record', best > 0);
+    if (this.app && this.app.lan) this.refreshLanLobby();
   }
 
   // ------------------------------------------------------------ frame tick
@@ -1259,6 +1610,9 @@ export class UI {
     this.hidePause();
     this.closeSettings();
     this.closeDevModal();
+    this.closeLanModal(true);
+    if (this.lanPanel) this.lanPanel.classList.add('hidden');
+    if (this.elements.wcLan) this.elements.wcLan.classList.add('hidden');
     this.hud.classList.remove('hidden');
     this.toastLayer.innerHTML = '';
   }

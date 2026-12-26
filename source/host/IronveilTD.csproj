@@ -21,12 +21,12 @@
     <DebugSymbols>false</DebugSymbols>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <Version>1.2.1</Version>
-    <FileVersion>1.2.1.0</FileVersion>
-    <InformationalVersion>1.2.1</InformationalVersion>
+    <Version>2.0.0</Version>
+    <FileVersion>2.0.0.0</FileVersion>
+    <InformationalVersion>2.0.0</InformationalVersion>
     <Company>IRONVEIL</Company>
     <Product>IRONVEIL // 钢铁防线</Product>
-    <Description>IRONVEIL // 钢铁防线 — 3D 实时塔防</Description>
+    <Description>IRONVEIL // 钢铁防线 — 3D 实时塔防（含局域网 1V1 对战）</Description>
     <Copyright>© 2026 IRONVEIL</Copyright>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>

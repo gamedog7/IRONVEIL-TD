@@ -94,6 +94,16 @@
           <div class="bar"><i id="wc-progress-fill"></i></div>
         </div>
       </div>
+      <div id="wc-lan" class="wc-mode hidden">
+        <div class="wc-info">
+          <small>局域网对战 · 1V1</small>
+          <b id="wc-lan-name">指挥官-0000</b>
+        </div>
+        <div class="wc-progress wc-lan-progress">
+          <div class="wc-nums"><span>敌方核心完整度 <b id="wc-lan-hp">200 / 200</b></span><span id="wc-lan-time">00:00</span></div>
+          <div class="bar"><i id="wc-lan-fill"></i></div>
+        </div>
+      </div>
     </div>
 
     <div class="hud-tr">
@@ -108,6 +118,18 @@
       <button id="btn-settings" class="glass icon-btn" title="设置"><svg><use href="#i-gear"/></svg></button>
       <button id="btn-dev" class="glass icon-btn dev-btn" title="开发者模式"><svg><use href="#i-lock"/></svg></button>
     </div>
+
+    <!-- 局域网对战：攻击车出击面板 -->
+    <aside id="lan-panel" class="glass panel hidden">
+      <div class="lp-head"><span><svg><use href="#i-target"/></svg>攻击车出击</span><em id="lp-ping">-- ms</em></div>
+      <div class="lp-vs">
+        <span>对手 <b id="lp-peer">--</b></span>
+        <span>敌方核心 <b id="lp-opp-hp">200</b></span>
+      </div>
+      <div class="bar lp-bar"><i id="lp-opp-fill" style="width:100%"></i></div>
+      <div id="lan-units" class="lp-units"></div>
+      <div class="lp-foot"><span>敌方来袭 <b id="lp-incoming">0</b></span><span>补给 <b id="lp-income">+12/秒</b></span></div>
+    </aside>
 
     <div id="boss-bar" class="hidden">
       <div class="boss-head"><span class="boss-tag">⚠ 首领单位</span><b id="boss-name">利维坦</b><span id="boss-hp-text">5,600 / 5,600</span></div>
@@ -154,10 +176,11 @@
         <span class="title-cn">钢铁防线</span>
       </h1>
       <div class="tagline">余烬山谷 · 最后一道防线</div>
-      <p class="lead">落日余晖下的峡谷公路，装甲集群正沿着唯一的通道逼近 AEGIS-07 指挥堡垒。部署九类现代防御平台，在十二波攻势与两座陆行要塞面前守住核心。</p>
+      <p class="lead">落日余晖下的峡谷公路，装甲集群正沿着唯一的通道逼近 AEGIS-07 指挥堡垒。部署九类现代防御平台，在十二波攻势与两座陆行要塞面前守住核心；或开启无限模式挑战极限波次，也可通过局域网与好友 1V1 对战 —— 用防御车守住己方基地，派攻击车摧毁对手核心。</p>
       <div class="start-actions">
         <button id="btn-start" class="btn btn-primary btn-xl"><span>开始部署</span><svg><use href="#i-arrow"/></svg></button>
         <button id="btn-start-endless" class="btn btn-secondary btn-xl btn-endless"><svg><use href="#i-bolt"/></svg><span>无限模式</span><small id="endless-best" class="endless-best">无尽挑战</small></button>
+        <button id="btn-start-lan" class="btn btn-secondary btn-xl btn-lan"><svg><use href="#i-target"/></svg><span>局域网对战</span><small class="endless-best">1v1 · 防火墙自动放行</small></button>
         <button id="btn-settings-start" class="btn btn-secondary"><svg><use href="#i-sliders"/></svg>画质与设置</button>
         <button id="btn-dev-start" class="btn btn-ghost"><svg><use href="#i-lock"/></svg><span>开发者模式</span></button>
       </div>
@@ -166,6 +189,7 @@
         <div><b>60<small>FPS</small></b><span>自适应帧率引擎</span></div>
         <div><b>9</b><span>可升级武器平台</span></div>
         <div><b>12<small>+∞</small></b><span>战役波次 · 无尽模式</span></div>
+        <div><b>1V1</b><span>局域网联机对战</span></div>
       </div>
     </div>
     <div class="start-side">
@@ -175,8 +199,9 @@
         <div class="mc-row"><span>核心</span><b>AEGIS-07 指挥堡垒</b></div>
         <div class="mc-row"><span>威胁</span><b class="danger">装甲集群 · 12 波次 · 2 首领</b></div>
         <div class="mc-row"><span>初始资金</span><b>680 信用点</b></div>
+        <div class="mc-row"><span>联机</span><b>局域网 1V1 · 自动放行防火墙</b></div>
       </div>
-      <div class="start-version">BUILD 1.2.0 · WEBGL2 · SINGLE-FILE EDITION</div>
+      <div class="start-version">BUILD 2.0.0 · WEBGL2 · SINGLE-FILE LAN EDITION</div>
     </div>
   </section>
 
@@ -215,6 +240,68 @@
       <div class="result-actions">
         <button id="btn-again" class="btn btn-primary btn-lg"><span>再战一场</span><svg><use href="#i-arrow"/></svg></button>
         <button id="btn-menu-result" class="btn btn-secondary btn-lg"><span>返回主菜单</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= LAN 1V1 ================= -->
+  <div id="lan-modal" class="modal-layer hidden">
+    <div class="modal-backdrop"></div>
+    <div class="dialog lan-dialog glass panel">
+      <div class="dialog-head">
+        <div><div class="eyebrow-mini">LAN BATTLE · 1V1</div><h3>局域网联机对战</h3></div>
+        <button class="dialog-close icon-btn" data-close="lan-modal"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <div class="dialog-body lan-body">
+        <div id="lan-unavailable" class="lan-warn hidden">
+          当前页面不在桌面客户端内运行：局域网房间需要 IRONVEIL-TD 桌面版（WebView2）承载 TCP 房间与 UDP 发现。
+          请在桌面版 EXE 中打开本面板。
+        </div>
+        <div class="lan-field">
+          <label for="lan-name">你的呼号</label>
+          <input id="lan-name" type="text" maxlength="12" placeholder="指挥官-0000" autocomplete="off" spellcheck="false">
+          <small>显示给对手的昵称（最多 12 字）</small>
+        </div>
+        <div class="lan-cols">
+          <section class="lan-col lan-card">
+            <div class="lan-card-head"><b>创建房间</b><small>主机 · 等待对手加入</small></div>
+            <div class="lan-field">
+              <label for="lan-room-name">房间名称</label>
+              <input id="lan-room-name" type="text" maxlength="18" placeholder="我的防线" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="lan-field lan-row">
+              <div>
+                <label for="lan-port">端口</label>
+                <input id="lan-port" type="number" min="1024" max="65535" value="47100">
+              </div>
+              <button id="btn-lan-host" class="btn btn-primary"><svg><use href="#i-shield"/></svg><span>创建房间</span></button>
+            </div>
+            <div id="lan-host-info" class="lan-host-info hidden">
+              <div class="lan-host-addr">本机地址：<b id="lan-host-addr">--</b></div>
+              <div class="lan-host-addr">房间状态：<b id="lan-host-status">等待对手加入…</b></div>
+              <div class="lan-host-addr">防火墙：<b id="lan-fw-status" class="lan-fw">检查中…</b></div>
+              <div class="lan-host-btns">
+                <button id="btn-lan-copy" class="btn btn-secondary btn-sm"><span>复制地址</span></button>
+                <button id="btn-lan-host-stop" class="btn btn-danger-ghost btn-sm"><span>关闭房间</span></button>
+              </div>
+            </div>
+            <p class="lan-hint">防火墙入站规则（TCP 47100–47119 / UDP 47101）会自动放行；若弹出 UAC 请点「是」。</p>
+          </section>
+          <section class="lan-col lan-card">
+            <div class="lan-card-head"><b>加入房间</b><small>客机 · 同一局域网</small></div>
+            <button id="btn-lan-discover" class="btn btn-secondary btn-wide"><svg><use href="#i-target"/></svg><span>搜索局域网房间</span></button>
+            <div id="lan-discover-hint" class="lan-hint">点击搜索，或直接输入主机显示的地址。</div>
+            <div id="lan-rooms" class="lan-rooms"><div class="lan-empty">尚未搜索到房间</div></div>
+            <div class="lan-field lan-row">
+              <div style="flex:1">
+                <label for="lan-join-addr">主机地址</label>
+                <input id="lan-join-addr" type="text" placeholder="192.168.1.23:47100" autocomplete="off" spellcheck="false">
+              </div>
+              <button id="btn-lan-join" class="btn btn-primary"><svg><use href="#i-arrow"/></svg><span>连接</span></button>
+            </div>
+          </section>
+        </div>
+        <div id="lan-status-bar" class="lan-status">选择「创建房间」或「搜索局域网房间」开始 1V1 对战。</div>
       </div>
     </div>
   </div>

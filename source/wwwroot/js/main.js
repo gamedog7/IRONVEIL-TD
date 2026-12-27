@@ -15,7 +15,7 @@ import { LANManager, LAN, LAN_UNITS, LAN_UNIT_MAP } from './lan.js';
 const SETTINGS_KEY = 'ironveil-settings-v1';
 const ROMAN = ['I', 'II', 'III'];
 const DEFAULT_SETTINGS = Object.freeze({
-  quality: 'auto', targetFps: 60, bloom: true, showPerfHud: true, shake: true, sound: true, volume: 0.55,
+  quality: 'ultra', targetFps: 0, rayTrace: true, bloom: true, showPerfHud: true, shake: true, sound: true, volume: 0.55,
 });
 
 function loadSettings() {
@@ -27,7 +27,7 @@ function loadSettings() {
       if (p && typeof p === 'object') {
         if (typeof p.quality === 'string' && (p.quality === 'auto' || QUALITY_PRESETS[p.quality])) s.quality = p.quality;
         if ([0, 60, 120, 144].includes(Number(p.targetFps))) s.targetFps = Number(p.targetFps);
-        for (const k of ['bloom', 'showPerfHud', 'shake', 'sound']) if (typeof p[k] === 'boolean') s[k] = p[k];
+        for (const k of ['rayTrace', 'bloom', 'showPerfHud', 'shake', 'sound']) if (typeof p[k] === 'boolean') s[k] = p[k];
         if (typeof p.volume === 'number' && isFinite(p.volume)) s.volume = Math.max(0, Math.min(1, p.volume));
       }
     }
@@ -87,8 +87,8 @@ class IronveilApp {
     this.vfxQuality = { vfxScale: 1.0, scorch: true };
     this.perf = {
       fps: 60, frameMs: 16.7, low1: 60, dpr: 1, resW: 0, resH: 0, calls: 0, tris: 0, geos: 0, texs: 0,
-      heapMB: null, qualityKey: 'ultra', qualityLabel: '极致', auto: true, effectiveTarget: 60, displayHz: 60,
-      targetSetting: 60, gpu: 'WebGL2', bloomOn: true, msaa: 4,
+      heapMB: null, qualityKey: 'ultra', qualityLabel: '极致', auto: false, effectiveTarget: 0, displayHz: 60,
+      targetSetting: 0, gpu: 'WebGL2', rtOn: true, bloomOn: true, msaa: 0,
     };
     this._frameBound = this._frame.bind(this);
   }
@@ -757,6 +757,7 @@ class IronveilApp {
     const s = this.settings, q = this.quality;
     switch (key) {
       case 'quality': {
+        const cur = q.qualityKey;
         s.quality = (val === 'auto' || QUALITY_PRESETS[val]) ? val : 'auto';
         if (s.quality === 'auto') {
           q.autoDyn = 1;
@@ -779,6 +780,8 @@ class IronveilApp {
         q._refreshMeta();
         break;
       }
+      case 'rayTrace':
+        s.rayTrace = !!val; q.rebuildComposer(); q._refreshMeta(); break;
       case 'bloom':
         s.bloom = !!val; q.rebuildComposer(); q._refreshMeta(); break;
       case 'showPerfHud':

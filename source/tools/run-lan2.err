@@ -1,0 +1,6 @@
+TEST ERROR: page.goto: Timeout 180000ms exceeded.
+Call log:
+[2m  - navigating to "http://127.0.0.1:8765/index.html?test=1", waiting until "load"[22m
+
+    at makePage (C:\Users\ausscc\Doubao\chats\2026-12-20\new-chat\source\tools\test-lan2.mjs:85:14)
+    at async file:///C:/Users/ausscc/Doubao/chats/2026-12-20/new-chat/source/tools/test-lan2.mjs:94:17

@@ -61,7 +61,7 @@ uniform float strength;
 varying vec2 vUv;
 void main() {
   vec3 base = texture2D(tDiffuse, vUv).rgb;
-  vec3 glow = texture2D(tBloom, vUv).rgb * 1.55 + texture2D(tBright, vUv).rgb * 0.22;
+  vec3 glow = texture2D(tBloom, vUv).rgb * 1.35 + texture2D(tBright, vUv).rgb * 0.20;
   gl_FragColor = vec4(base + glow * strength, 1.0);
 }`;
 
@@ -73,12 +73,13 @@ function makeRT(w, h) {
 }
 
 export class FastBloomPass extends Pass {
-  constructor(width, height, strength = 0.72, radius = 1.25, threshold = 0.92) {
+  constructor(width, height, strength = 0.56, radius = 0.90, threshold = 1.18, downscale = 0.25) {
     super();
     this.strength = strength;
     this.radius = radius;
     this.threshold = threshold;
-    this.knee = 0.45;
+    this.downscale = Math.max(0.25, Math.min(0.5, downscale || 0.25));
+    this.knee = 0.22;
     this.needsSwap = true;
 
     const common = { depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false };
@@ -98,6 +99,7 @@ export class FastBloomPass extends Pass {
       vertexShader: VERT, fragmentShader: FRAG_COMPOSITE, ...common,
     });
     this.fsq = new FullScreenQuad(this.matThreshold);
+    this._oldColor = new THREE.Color();
     this._w = 0; this._h = 0;
     this.setSize(width, height);
   }
@@ -107,7 +109,8 @@ export class FastBloomPass extends Pass {
     if (width === this._w && height === this._h) return;
     this._w = width; this._h = height;
     this._disposeRT();
-    const qw = Math.max(2, Math.round(width * 0.25)), qh = Math.max(2, Math.round(height * 0.25));
+    const scale = this.downscale || 0.25;
+    const qw = Math.max(2, Math.round(width * scale)), qh = Math.max(2, Math.round(height * scale));
     this._qw = qw; this._qh = qh;
     this.rtBright = makeRT(qw, qh);
     this.rtBloom = makeRT(qw, qh);
@@ -124,7 +127,7 @@ export class FastBloomPass extends Pass {
     if (w !== this._w || h !== this._h) this.setSize(w, h);
     const oldAutoClear = renderer.autoClear;
     renderer.autoClear = false;
-    const oldColor = new THREE.Color(); renderer.getClearColor(oldColor);
+    renderer.getClearColor(this._oldColor);
     const oldAlpha = renderer.getClearAlpha();
 
     // 1) bright extraction + downsample -> quarter-res
@@ -152,7 +155,7 @@ export class FastBloomPass extends Pass {
     this.fsq.render(renderer);
 
     renderer.autoClear = oldAutoClear;
-    renderer.setClearColor(oldColor, oldAlpha);
+    renderer.setClearColor(this._oldColor, oldAlpha);
   }
 
   dispose() {

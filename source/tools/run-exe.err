@@ -1,0 +1,5 @@
+TEST ERROR: page.goto: Timeout 90000ms exceeded.
+Call log:
+[2m  - navigating to "https://ironveil.local/index.html?test=1", waiting until "load"[22m
+
+    at C:\Users\ausscc\Doubao\chats\2026-12-20\new-chat\source\tools\test-exe-lan.mjs:88:14

@@ -2,7 +2,7 @@
 
 export const WORLD = Object.freeze({
   terrainSize: 210,
-  terrainSegments: 190,
+  terrainSegments: 192,
   buildBounds: { minX: -37.5, maxX: 37.5, minZ: -21.2, maxZ: 20.8 },
   pathHalfWidth: 2.45,
   pathClearance: 3.55,

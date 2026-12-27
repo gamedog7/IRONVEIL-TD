@@ -81,7 +81,8 @@ export function resolveTextureResolution(renderer, quality = 'auto', gpuName = '
   const isSoftware = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
   const isIntegrated = /intel|uhd|iris|radeon(?!.*(rx|pro|vii))|vega\s*\d|mali|adreno|powervr/i.test(name);
   let want;
-  if (quality === 'auto') want = isSoftware ? 512 : (isIntegrated ? 2048 : 4096);
+  if (isSoftware) want = 512;
+  else if (quality === 'auto') want = isIntegrated ? 2048 : 4096;
   else if (quality === 'ultra' || quality === 'high') want = 4096;
   else if (quality === 'balanced') want = 2048;
   else want = 1024; // performance / low
@@ -162,17 +163,29 @@ float sstep(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0.0, 
 const MAIN_COLOR = `
 void main(){ vec3 a; float h; float r; matSample(vUv, a, h, r); gl_FragColor = vec4(clamp(a, 0.0, 1.0), 1.0); }
 `;
-const MAIN_ROUGH = `
-void main(){ vec3 a; float h; float r; matSample(vUv, a, h, r); gl_FragColor = vec4(0.0, clamp(r, 0.0, 1.0), 0.0, 1.0); }
+const MAIN_HR = `
+void main(){ vec3 a; float h; float r; matSample(vUv, a, h, r); gl_FragColor = vec4(h, clamp(r, 0.0, 1.0), 0.0, 1.0); }
 `;
-const MAIN_NORMAL = `
+const NORMAL_FROM_HR = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uHR;
+uniform vec2 uTexel;
+uniform vec2 uNormalK;
 void main(){
-  vec3 a; float h0; float r0; matSample(vUv, a, h0, r0);
-  float hx; float hy; float rx;
-  matSample(vUv + vec2(uTexel.x, 0.0), a, hx, rx);
-  matSample(vUv + vec2(0.0, uTexel.y), a, hy, rx);
+  float h0 = texture2D(uHR, vUv).r;
+  float hx = texture2D(uHR, vUv + vec2(uTexel.x, 0.0)).r;
+  float hy = texture2D(uHR, vUv + vec2(0.0, uTexel.y)).r;
   vec3 n = normalize(vec3((h0 - hx) * uNormalK.x, (h0 - hy) * uNormalK.y, 1.0));
   gl_FragColor = vec4(n * 0.5 + 0.5, 1.0);
+}
+`;
+const ROUGH_FROM_HR = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uHR;
+void main(){
+  gl_FragColor = vec4(0.0, clamp(texture2D(uHR, vUv).g, 0.0, 1.0), 0.0, 1.0);
 }
 `;
 
@@ -181,7 +194,11 @@ function ensureStage() {
   if (_stage) return _stage;
   const scene = new THREE.Scene();
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const uniforms = { uTexel: { value: new THREE.Vector2(1 / 1024, 1 / 1024) }, uNormalK: { value: new THREE.Vector2(1, 1) } };
+  const uniforms = {
+    uTexel: { value: new THREE.Vector2(1 / 1024, 1 / 1024) },
+    uNormalK: { value: new THREE.Vector2(1, 1) },
+    uHR: { value: null },
+  };
   const mat = new THREE.ShaderMaterial({
     vertexShader: BAKE_VS, fragmentShader: 'varying vec2 vUv; void main(){ gl_FragColor = vec4(0.0); }',
     uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
@@ -195,31 +212,33 @@ function ensureStage() {
 
 /**
  * Render one procedural pass into an off-screen render target and return its texture.
- * kind: 'color' (sRGB RGBA8 — albedo), 'normal' (linear RGBA8 — tangent normal), 'rough' (linear RG8 — G = roughness).
+ * kind: 'color' (sRGB RGBA8), 'normal' (linear RGBA8), 'rough' (linear RG8), 'hr' (HalfFloat RGBA height+rough).
  */
-function bake(kind, fragSource, { w = _res, h = _res, normalA = 0.05, clampT = false, name = '' } = {}) {
+function bake(kind, fragSource, { w = _res, h = _res, normalA = 0.05, clampT = false, name = '', rawFrag = false, hrTex = null } = {}) {
   if (!_r) throw new Error('texture engine not initialised');
   const st = ensureStage();
   const isColor = kind === 'color';
   const isRough = kind === 'rough';
+  const isHR = kind === 'hr';
   const rt = new THREE.WebGLRenderTarget(w, h, {
     format: isRough ? THREE.RGFormat : THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
+    type: isHR ? THREE.HalfFloatType : THREE.UnsignedByteType,
     depthBuffer: false, stencilBuffer: false,
   });
   const tex = rt.texture;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = !isHR;
+  tex.minFilter = isHR ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
+  tex.magFilter = isHR ? THREE.NearestFilter : THREE.LinearFilter;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  tex.anisotropy = _aniso;
+  tex.anisotropy = isHR ? 1 : (isColor ? Math.min(_aniso, 8) : Math.min(_aniso, 4));
   tex.name = name;
 
   st.uniforms.uTexel.value.set(1 / w, 1 / h);
   st.uniforms.uNormalK.value.set(w * normalA, h * normalA);
-  st.mat.fragmentShader = GLSL_COMMON + fragSource;
+  st.uniforms.uHR.value = hrTex;
+  st.mat.fragmentShader = rawFrag ? fragSource : (GLSL_COMMON + fragSource);
   st.mat.needsUpdate = true;
 
   const r = _r;
@@ -234,18 +253,25 @@ function bake(kind, fragSource, { w = _res, h = _res, normalA = 0.05, clampT = f
   r.setRenderTarget(prevRT);
   r.autoClear = prevAutoClear;
   r.shadowMap.enabled = prevShadowEnabled; r.shadowMap.autoUpdate = prevShadowAuto;
+  if (isHR) return rt;
   _baked.push(rt);
   tex.userData.rt = rt; // dev handle for inspection tools
   return tex;
 }
 
+function bakeNormalAndRough(body, { normalA = 0.05, w = _res, h = _res, name = '' } = {}) {
+  const hrRT = bake('hr', body + MAIN_HR, { w, h, name: name + '.hr' });
+  const normalMap = bake('normal', NORMAL_FROM_HR, { w, h, normalA, name: name + '.normal', rawFrag: true, hrTex: hrRT.texture });
+  const roughnessMap = bake('rough', ROUGH_FROM_HR, { w, h, name: name + '.rough', rawFrag: true, hrTex: hrRT.texture });
+  ensureStage().uniforms.uHR.value = null;
+  hrRT.dispose();
+  return { normalMap, roughnessMap };
+}
+
 function materialTextures(body, { normalA = 0.05, w = _res, h = _res, name = '' } = {}) {
-  return {
-    map: bake('color', body + MAIN_COLOR, { w, h, name: name + '.albedo' }),
-    normalMap: bake('normal', body + MAIN_NORMAL, { w, h, normalA, name: name + '.normal' }),
-    roughnessMap: bake('rough', body + MAIN_ROUGH, { w, h, name: name + '.rough' }),
-    size: _res,
-  };
+  const map = bake('color', body + MAIN_COLOR, { w, h, name: name + '.albedo' });
+  const { normalMap, roughnessMap } = bakeNormalAndRough(body, { normalA, w, h, name });
+  return { map, normalMap, roughnessMap, size: _res };
 }
 
 // ============================================================ material shader bodies
@@ -253,63 +279,70 @@ function materialTextures(body, { normalA = 0.05, w = _res, h = _res, name = '' 
 
 const GROUND_BODY = `
 void matSample(vec2 uv, out vec3 alb, out float h, out float rough){
-  vec2 wv = vec2(fbm(uv, 8.0, 211.0, 3, 0.55), fbm(uv, 8.0, 223.0, 3, 0.55)) - 0.5;
-  vec3 vt = voronoi(uv + wv * 0.014, 24.0, 3.1);          // grass tufts (domain-warped → organic clumps)
+  vec2 wv = vec2(fbm(uv, 7.0, 211.0, 3, 0.55), fbm(uv, 7.0, 223.0, 3, 0.55)) - 0.5;
+  vec2 uvW = uv + wv * 0.024;
+  float clump = fbm(uvW, 18.0, 3.1, 4, 0.56);
   float mid = fbm(uv, 6.0, 7.0, 4, 0.55);
-  float fine = fbm(uv, 40.0, 13.0, 3, 0.55);
-  float tuft = smoothstep(0.70, 0.06, vt.x + (mid - 0.5) * 0.20) * (0.50 + 0.50 * smoothstep(0.32, 0.64, mid));
-  float gap = smoothstep(0.0, 0.32, vt.y + (fine - 0.5) * 0.12 + (mid - 0.5) * 0.14);
-  float blade = gnoiseP(vec2(uv.x * 380.0, uv.y * 64.0), vec2(380.0, 64.0), 21.0);
-  float blade2 = gnoiseP(vec2(uv.x * 150.0, uv.y * 38.0), vec2(150.0, 38.0), 23.0);
+  float fine = fbm(uv, 48.0, 13.0, 3, 0.55);
+
+  // Crisp multi-orientation grass blade fibres (no blurry Voronoi polygon grid)
+  float bladeA = gnoiseP(vec2(uvW.x * 420.0, uvW.y * 82.0), vec2(420.0, 82.0), 21.0);
+  float bladeB = gnoiseP(vec2(uvW.x * 116.0, uvW.y * 460.0), vec2(116.0, 460.0), 23.0);
+  float bladeC = gnoiseP(vec2((uvW.x + uvW.y) * 240.0, (uvW.x - uvW.y) * 90.0), vec2(240.0, 90.0), 29.0);
+  float bladeMix = clamp(0.5 + 0.5 * (bladeA * 0.55 + bladeB * 0.45 + bladeC * 0.35), 0.0, 1.0);
+  float tuft = smoothstep(0.32, 0.72, clump) * (0.55 + 0.45 * smoothstep(0.30, 0.68, mid));
+
   float macro = fbm(uv, 3.0, 7.0, 5, 0.52);
   float macro2 = fbm(uv, 2.0, 131.0, 4, 0.55);
   float dryRaw = fbm(uv, 4.0, 77.0, 4, 0.55) + (fine - 0.5) * 0.16;
-  float dryM = smoothstep(0.50, 0.66, dryRaw) * smoothstep(0.35, 0.62, macro2);
-  float strawRaw = fbm(uv, 10.0, 97.0, 4, 0.55);
+  float dryM = smoothstep(0.52, 0.68, dryRaw) * smoothstep(0.35, 0.64, macro2);
+  float strawRaw = fbm(uv, 14.0, 97.0, 4, 0.55);
   float mossM = smoothstep(0.58, 0.74, fbm(uv, 7.0, 41.0, 4, 0.55)) * smoothstep(0.60, 0.35, macro2);
-  float dirtRaw = fbm(uv, 6.0, 131.0, 4, 0.56) + (fine - 0.5) * 0.22;
-  float dirtM = smoothstep(0.63, 0.72, dirtRaw) * smoothstep(0.45, 0.70, fbm(uv, 2.0, 177.0, 3, 0.50));
-  vec3 peb = voronoi(uv + wv * 0.010, 17.0, 55.0);
-  float pedSel = step(0.84, peb.z);
-  float ped = smoothstep(0.30, 0.11, peb.x) * pedSel;
-  float pedHalo = smoothstep(0.48, 0.30, peb.x) * (1.0 - ped) * pedSel;
+  float dirtRaw = fbm(uv, 6.0, 131.0, 4, 0.56) + (fine - 0.5) * 0.24;
+  float dirtM = smoothstep(0.64, 0.74, dirtRaw) * smoothstep(0.45, 0.70, fbm(uv, 2.0, 177.0, 3, 0.50));
+  float grit = fbm(uv, 220.0, 149.0, 3, 0.55);
 
-  vec3 cDeep = srgb(0.135, 0.175, 0.095);
-  vec3 cMid = srgb(0.265, 0.315, 0.175);
-  vec3 cLush = srgb(0.385, 0.425, 0.225);
-  vec3 cDry = srgb(0.535, 0.465, 0.275);
-  vec3 cStraw = srgb(0.66, 0.565, 0.35);
-  vec3 cMoss = srgb(0.20, 0.275, 0.145);
-  vec3 cDirt = srgb(0.365, 0.285, 0.195);
-  vec3 cStone = srgb(0.47, 0.45, 0.41);
+  // Small crisp angular gravel stones (tight scale, faceted edge, never polka dots)
+  vec3 peb = voronoi(uv + wv * 0.008, 48.0, 55.0);
+  float pedSel = step(0.89, peb.z);
+  float ped = smoothstep(0.20, 0.09, peb.x) * smoothstep(0.02, 0.09, peb.y) * pedSel;
+  float pedHalo = smoothstep(0.32, 0.20, peb.x) * (1.0 - ped) * pedSel;
 
-  vec3 col = mix(cDeep, cMid, smoothstep(0.30, 0.68, macro));
-  col = mix(col, cLush, tuft * gap * 0.58 * (0.55 + 0.45 * mid));
-  col *= 0.90 + 0.22 * vt.z;
-  float bl = 0.5 + 0.5 * (blade * 0.75 + blade2 * 0.45);
-  col *= 0.80 + 0.42 * bl;
-  col = mix(col, mix(cDry, cStraw, smoothstep(0.35, 0.75, strawRaw)), dryM * 0.80);
-  col = mix(col, cMoss, mossM * 0.72);
-  col = mix(col, cDirt * (0.82 + 0.36 * fine), dirtM * 0.85);
+  vec3 cDeep = srgb(0.115, 0.160, 0.080);
+  vec3 cMid = srgb(0.235, 0.295, 0.155);
+  vec3 cLush = srgb(0.345, 0.405, 0.205);
+  vec3 cDry = srgb(0.500, 0.435, 0.255);
+  vec3 cStraw = srgb(0.625, 0.535, 0.325);
+  vec3 cMoss = srgb(0.175, 0.255, 0.130);
+  vec3 cDirt = srgb(0.335, 0.260, 0.175);
+  vec3 cStone = srgb(0.43, 0.41, 0.37);
 
-  vec3 pedCol = cStone * (0.70 + 0.55 * fract(peb.z * 7.31));
-  pedCol *= 0.78 + 0.30 * smoothstep(0.30, 0.05, peb.x);
+  vec3 col = mix(cDeep, cMid, smoothstep(0.28, 0.68, macro));
+  col = mix(col, cLush, tuft * 0.56 * (0.55 + 0.45 * mid));
+  col *= 0.78 + 0.46 * bladeMix;
+  col = mix(col, mix(cDry, cStraw, smoothstep(0.35, 0.75, strawRaw)), dryM * 0.78);
+  col = mix(col, cMoss, mossM * 0.70);
+  col = mix(col, cDirt * (0.76 + 0.48 * grit), dirtM * 0.86);
+
+  vec3 pedCol = cStone * (0.68 + 0.55 * fract(peb.z * 7.31));
+  pedCol *= 0.80 + 0.28 * smoothstep(0.20, 0.04, peb.x);
   col = mix(col, pedCol, ped);
-  col *= 1.0 - 0.30 * pedHalo;
+  col *= 1.0 - 0.26 * pedHalo;
 
-  float fl = step(0.960, vt.z) * smoothstep(0.095, 0.045, vt.x);
-  vec3 flCol = mix(srgb(0.90, 0.88, 0.80), srgb(0.92, 0.80, 0.33), step(0.5, fract(vt.z * 37.0)));
-  col = mix(col, flCol, fl * 0.9);
+  vec3 flCell = voronoi(uv, 36.0, 91.0);
+  float fl = step(0.968, flCell.z) * smoothstep(0.085, 0.035, flCell.x);
+  vec3 flCol = mix(srgb(0.90, 0.88, 0.78), srgb(0.92, 0.78, 0.30), step(0.5, fract(flCell.z * 37.0)));
+  col = mix(col, flCol, fl * 0.85);
 
-  col *= 0.93 + 0.14 * fbm(uv, 220.0, 9.0, 2, 0.5);
+  col *= 0.90 + 0.20 * fbm(uv, 300.0, 9.0, 2, 0.52);
   alb = col;
 
-  h = 0.34 + 0.30 * mid + 0.16 * tuft * gap + 0.10 * fine + 0.07 * blade + ped * 0.26 + pedHalo * 0.02;
+  h = 0.30 + 0.24 * mid + 0.14 * tuft + 0.12 * fine + 0.14 * bladeMix + 0.06 * grit + ped * 0.22 + pedHalo * 0.02;
 
-  float r = 0.84 + (fine - 0.5) * 0.14 + (fract(vt.z * 5.3) - 0.5) * 0.05;
-  r -= mossM * 0.30;
-  r -= smoothstep(0.55, 0.80, macro2) * 0.12;
-  r = mix(r, 0.60, ped);
+  float r = 0.84 + (fine - 0.5) * 0.16 + (bladeMix - 0.5) * 0.10;
+  r -= mossM * 0.26;
+  r -= smoothstep(0.55, 0.80, macro2) * 0.10;
+  r = mix(r, 0.58, ped);
   r = mix(r, 0.94, dirtM * 0.9);
   r = mix(r, 0.80, dryM * 0.5);
   rough = clamp(r, 0.30, 0.98);
@@ -430,99 +463,226 @@ const CONCRETE_BODY = `
 void matSample(vec2 uv, out vec3 alb, out float h, out float rough){
   float u = uv.x;
   float v = uv.y;
-  float aaV = uTexel.y * 6.0;
+  float aaU = uTexel.x * 3.0;
+  float aaV = uTexel.y * 3.0;
 
+  // Architectural precast formwork panels: 4 horizontal courses + 2 vertical expansion joints
+  float bu = u * 2.0;
   float bv = v * 4.0;
+  float uf = fract(bu);
   float bf = fract(bv);
-  float seam = 1.0 - smoothstep(0.0, 0.030 + aaV, min(bf, 1.0 - bf));
-  float boardId = floor(bv);
+  float seamH = 1.0 - smoothstep(0.0, 0.018 + aaV, min(bf, 1.0 - bf));
+  float seamV = 1.0 - smoothstep(0.0, 0.014 + aaU, min(uf, 1.0 - uf));
+  float seam = clamp(seamH + seamV * 0.92, 0.0, 1.0);
+  float bevelH = smoothstep(0.048, 0.018, min(bf, 1.0 - bf)) * (1.0 - seamH);
+  float bevelV = smoothstep(0.036, 0.014, min(uf, 1.0 - uf)) * (1.0 - seamV);
+  float bevel = clamp(bevelH + bevelV * 0.85, 0.0, 1.0);
+  float boardId = floor(bv) * 3.0 + floor(bu);
   float bHue = hash12(vec2(boardId, 3.0), 11.0);
 
-  float grain = fbmP(uv, vec2(26.0, 220.0), 29.0, 3, 0.55);
-  float grain2 = fbmP(uv, vec2(60.0, 400.0), 31.0, 2, 0.50);
-  float n1 = fbm(uv, 3.0, 15.0, 5, 0.55);
-  float n2 = fbm(uv, 14.0, 39.0, 4, 0.55);
-  float fine = fbm(uv, 140.0, 63.0, 3, 0.55);
+  float grain = fbmP(uv, vec2(28.0, 240.0), 29.0, 3, 0.55);
+  float grain2 = fbmP(uv, vec2(72.0, 440.0), 31.0, 2, 0.50);
+  float n1 = fbm(uv, 4.0, 15.0, 5, 0.55);
+  float n2 = fbm(uv, 18.0, 39.0, 4, 0.55);
+  float fine = fbm(uv, 180.0, 63.0, 3, 0.55);
+  float micro = fbm(uv, 360.0, 67.0, 2, 0.52);
 
-  vec3 po = voronoi(uv, 150.0, 71.0);
-  float pore = smoothstep(0.20, 0.06, po.x) * step(0.74, po.z);
+  vec3 po = voronoi(uv, 185.0, 71.0);
+  float pore = smoothstep(0.18, 0.05, po.x) * step(0.72, po.z);
 
   vec2 hd = vec2((fract(u * 2.0) - 0.5) * 0.50, (fract(v * 4.0) - 0.5) * 0.25);
   float hr = length(hd);
-  float hole = 1.0 - smoothstep(0.0105, 0.0135, hr);
-  float holeRim = smoothstep(0.020, 0.0135, hr) * (1.0 - hole);
+  float hole = 1.0 - smoothstep(0.0085, 0.0110, hr);
+  float holeRim = smoothstep(0.017, 0.0110, hr) * (1.0 - hole);
 
-  float streakN = fbmP(uv, vec2(46.0, 3.0), 83.0, 4, 0.55);
-  float streakMask = smoothstep(0.55, 0.68, fbmP(uv, vec2(3.0, 2.0), 87.0, 4, 0.52)) * smoothstep(0.40, 0.72, streakN);
+  float streakN = fbmP(uv, vec2(54.0, 3.0), 83.0, 4, 0.55);
+  float streakMask = smoothstep(0.54, 0.68, fbmP(uv, vec2(3.0, 2.0), 87.0, 4, 0.52)) * smoothstep(0.40, 0.72, streakN);
   float chalk = smoothstep(0.58, 0.76, fbm(uv, 5.0, 97.0, 4, 0.55));
-  float chip = smoothstep(0.66, 0.74, fbm(uv, 9.0, 111.0, 4, 0.58));
+  float chip = smoothstep(0.67, 0.75, fbm(uv, 11.0, 111.0, 4, 0.58));
 
-  vec3 col = mix(srgb(0.575, 0.560, 0.525), srgb(0.660, 0.645, 0.605), n1);
-  col *= 0.92 + 0.16 * bHue;
-  col *= 0.90 + 0.18 * n2 + 0.10 * (fine - 0.5);
-  col *= 0.90 + 0.26 * grain * 0.60 + 0.12 * grain2;
-  col *= 1.0 - 0.62 * seam * (0.6 + 0.4 * n2);
-  col *= 1.0 - 0.24 * pore;
-  col = mix(col, srgb(0.16, 0.145, 0.13), hole * 0.85);
-  col = mix(col, srgb(0.38, 0.25, 0.17), holeRim * 0.35);
-  col = mix(col, srgb(0.78, 0.77, 0.73), chalk * 0.42);
-  col = mix(col, col * vec3(0.70, 0.71, 0.72), streakMask * 0.72);
-  col = mix(col, col * 0.80, chip * 0.55);
-  col *= 0.94 + 0.12 * fbm(uv, 260.0, 9.0, 2, 0.50);
+  vec3 col = mix(srgb(0.545, 0.530, 0.495), srgb(0.655, 0.640, 0.600), n1);
+  col *= 0.90 + 0.18 * bHue;
+  col *= 0.88 + 0.22 * n2 + 0.14 * (fine - 0.5);
+  col *= 0.88 + 0.24 * grain * 0.65 + 0.14 * grain2;
+  col *= 1.0 + 0.08 * bevel;
+  col *= 1.0 - 0.68 * seam * (0.6 + 0.4 * n2);
+  col *= 1.0 - 0.28 * pore;
+  col = mix(col, srgb(0.14, 0.13, 0.12), hole * 0.88);
+  col = mix(col, srgb(0.35, 0.23, 0.16), holeRim * 0.42);
+  col = mix(col, srgb(0.76, 0.75, 0.71), chalk * 0.40);
+  col = mix(col, col * vec3(0.66, 0.67, 0.69), streakMask * 0.74);
+  col = mix(col, col * 0.76, chip * 0.58);
+  col *= 0.91 + 0.18 * micro;
   alb = col;
 
-  h = 0.55 + 0.18 * n1 + 0.07 * n2 + 0.06 * grain + 0.03 * grain2
-    - 0.42 * seam - 0.30 * hole - 0.10 * pore - 0.10 * chip + 0.04 * holeRim;
+  h = 0.55 + 0.18 * n1 + 0.08 * n2 + 0.07 * grain + 0.04 * grain2 + 0.04 * micro
+    - 0.48 * seam - 0.06 * bevel - 0.34 * hole - 0.12 * pore - 0.12 * chip + 0.05 * holeRim;
 
-  float r = 0.88 + (n2 - 0.5) * 0.10;
-  r = mix(r, 0.95, seam * 0.8);
-  r = mix(r, 0.95, chalk * 0.6);
-  r = mix(r, 0.62, streakMask * 0.7);
+  float r = 0.86 + (n2 - 0.5) * 0.12 + (micro - 0.5) * 0.06;
+  r = mix(r, 0.96, seam * 0.85);
+  r = mix(r, 0.94, chalk * 0.6);
+  r = mix(r, 0.60, streakMask * 0.7);
   r = mix(r, 0.95, pore * 0.8);
-  r = mix(r, 0.60, hole);
-  rough = clamp(r, 0.30, 0.98);
+  r = mix(r, 0.56, hole);
+  rough = clamp(r, 0.28, 0.98);
 }
 `;
 
 const METAL_BODY = `
 void matSample(vec2 uv, out vec3 alb, out float h, out float rough){
-  float brush = fbmP(uv, vec2(18.0, 340.0), 13.0, 3, 0.55);
-  float brush2 = fbmP(uv, vec2(46.0, 720.0), 17.0, 2, 0.50);
-  float scH = (1.0 - smoothstep(0.0, 0.045, abs(gnoiseP(uv * vec2(22.0, 640.0), vec2(22.0, 640.0), 31.0)))) * smoothstep(0.45, 0.75, fbm(uv, 6.0, 33.0, 3, 0.55));
-  float scH2 = (1.0 - smoothstep(0.0, 0.035, abs(gnoiseP(uv * vec2(9.0, 190.0) + 0.37, vec2(9.0, 190.0), 37.0)))) * smoothstep(0.50, 0.80, fbm(uv, 4.0, 41.0, 3, 0.55));
-  float scV = (1.0 - smoothstep(0.0, 0.035, abs(gnoiseP(uv * vec2(160.0, 7.0), vec2(160.0, 7.0), 43.0)))) * smoothstep(0.55, 0.85, fbm(uv, 5.0, 47.0, 3, 0.55)) * 0.6;
-  vec3 pit = voronoi(uv, 56.0, 53.0);
-  float pM = smoothstep(0.26, 0.08, pit.x) * step(0.80, pit.z);
+  float brush = fbmP(uv, vec2(22.0, 380.0), 13.0, 3, 0.55);
+  float brush2 = fbmP(uv, vec2(56.0, 760.0), 17.0, 2, 0.50);
+  float grain = fbm(uv, 240.0, 19.0, 2, 0.52);
+  float scH = (1.0 - smoothstep(0.0, 0.042, abs(gnoiseP(uv * vec2(24.0, 640.0), vec2(24.0, 640.0), 31.0)))) * smoothstep(0.42, 0.74, fbm(uv, 6.0, 33.0, 3, 0.55));
+  float scH2 = (1.0 - smoothstep(0.0, 0.032, abs(gnoiseP(uv * vec2(10.0, 200.0) + 0.37, vec2(10.0, 200.0), 37.0)))) * smoothstep(0.48, 0.78, fbm(uv, 4.0, 41.0, 3, 0.55));
+  float scV = (1.0 - smoothstep(0.0, 0.032, abs(gnoiseP(uv * vec2(170.0, 8.0), vec2(170.0, 8.0), 43.0)))) * smoothstep(0.52, 0.82, fbm(uv, 5.0, 47.0, 3, 0.55)) * 0.65;
+
+  vec3 pit = voronoi(uv, 64.0, 53.0);
+  float pM = smoothstep(0.24, 0.07, pit.x) * step(0.80, pit.z);
   float dents = fbm(uv, 8.0, 57.0, 4, 0.55);
   float wearP = fbm(uv, 3.0, 59.0, 4, 0.55);
   float scratch = clamp(scH + scH2 + scV, 0.0, 1.0);
 
   alb = vec3(0.0);
-  h = 0.5 + 0.60 * (brush - 0.5) + 0.20 * (brush2 - 0.5) + 0.18 * (dents - 0.5) - 0.22 * scratch - 0.30 * pM;
-  rough = clamp(0.46 + (brush - 0.5) * 0.16 + (brush2 - 0.5) * 0.08 + (wearP - 0.5) * 0.14 - 0.20 * scratch + 0.20 * pM, 0.16, 0.84);
+  h = 0.5 + 0.64 * (brush - 0.5) + 0.24 * (brush2 - 0.5) + 0.14 * (grain - 0.5) + 0.20 * (dents - 0.5)
+    - 0.28 * scratch - 0.34 * pM;
+  rough = clamp(0.42 + (brush - 0.5) * 0.18 + (brush2 - 0.5) * 0.10 + (wearP - 0.5) * 0.18 - 0.22 * scratch + 0.22 * pM, 0.16, 0.84);
+}
+`;
+
+const ROCK_BODY = `
+void matSample(vec2 uv, out vec3 alb, out float h, out float rough){
+  vec2 wv = vec2(fbm(uv, 4.0, 301.0, 3, 0.55), fbm(uv, 4.0, 311.0, 3, 0.55)) - 0.5;
+  vec2 q = uv + wv * 0.045;
+
+  // Stratified sedimentary/granite bands + angular Voronoi fracture planes
+  float strata = fbmP(q, vec2(3.0, 14.0), 317.0, 5, 0.56);
+  float strataFine = fbmP(q, vec2(8.0, 42.0), 331.0, 3, 0.55);
+  vec3 cr1 = voronoi(uv + wv * 0.030, 8.0, 347.0);
+  vec3 cr2 = voronoi(uv + wv * 0.018, 22.0, 353.0);
+  float crack1 = 1.0 - smoothstep(0.012, 0.065, cr1.y);
+  float crack2 = 1.0 - smoothstep(0.010, 0.055, cr2.y);
+  float crack = clamp(crack1 + crack2 * 0.65, 0.0, 1.0);
+
+  float speck = fbm(uv, 150.0, 367.0, 3, 0.56);
+  float grit = fbm(uv, 340.0, 373.0, 2, 0.54);
+  float lichen = smoothstep(0.62, 0.78, fbm(uv, 6.0, 383.0, 4, 0.55)) * smoothstep(0.45, 0.75, strata);
+
+  vec3 cDark = srgb(0.26, 0.25, 0.23);
+  vec3 cMid = srgb(0.45, 0.43, 0.39);
+  vec3 cWarm = srgb(0.60, 0.55, 0.48);
+  vec3 cLichen = srgb(0.38, 0.42, 0.28);
+
+  vec3 col = mix(cDark, cMid, smoothstep(0.28, 0.72, strata));
+  col = mix(col, cWarm, smoothstep(0.45, 0.78, strataFine) * 0.45);
+  col *= 0.84 + 0.30 * fract(cr1.z * 5.7);
+  col *= 0.82 + 0.36 * speck;
+  col = mix(col, cLichen, lichen * 0.34);
+  col = mix(col, srgb(0.085, 0.080, 0.075), crack * 0.62);
+  col *= 0.90 + 0.20 * grit;
+  alb = col;
+
+  h = 0.50 + 0.20 * strata + 0.12 * strataFine + 0.10 * smoothstep(0.0, 0.35, cr1.y) + 0.06 * speck + 0.03 * grit - 0.38 * crack;
+  rough = clamp(0.76 + (speck - 0.5) * 0.20 + (strataFine - 0.5) * 0.12 + crack * 0.20 - lichen * 0.08, 0.46, 0.98);
+}
+`;
+
+const FOLIAGE_BODY = `
+void matSample(vec2 uv, out vec3 alb, out float h, out float rough){
+  vec2 wv = vec2(fbm(uv, 8.0, 401.0, 3, 0.55), fbm(uv, 8.0, 409.0, 3, 0.55)) - 0.5;
+  vec2 q = uv + wv * 0.025;
+
+  // Overlapping conifer needle sprays & bough cluster depth
+  vec3 cl1 = voronoi(q, 10.0, 419.0);
+  vec3 cl2 = voronoi(q, 24.0, 431.0);
+  float nA = gnoiseP(vec2(q.x * 240.0, q.y * 54.0), vec2(240.0, 54.0), 439.0);
+  float nB = gnoiseP(vec2((q.x + q.y * 0.6) * 180.0, (q.y - q.x * 0.6) * 44.0), vec2(180.0, 44.0), 443.0);
+  float nC = gnoiseP(vec2((q.x - q.y * 0.6) * 180.0, (q.y + q.x * 0.6) * 44.0), vec2(180.0, 44.0), 449.0);
+  float needles = clamp(0.5 + 0.5 * (nA * 0.45 + nB * 0.35 + nC * 0.35), 0.0, 1.0);
+  float fineNeedles = fbm(uv, 260.0, 457.0, 2, 0.52);
+
+  float boughTip = smoothstep(0.68, 0.14, cl1.x) * 0.62 + smoothstep(0.65, 0.12, cl2.x) * 0.38;
+  float crevice = smoothstep(0.10, 0.01, cl1.y) * 0.7 + smoothstep(0.08, 0.01, cl2.y) * 0.4;
+  float twig = smoothstep(0.62, 0.78, fbm(uv, 36.0, 461.0, 3, 0.55)) * smoothstep(0.35, 0.65, crevice);
+
+  vec3 cShadow = srgb(0.165, 0.235, 0.145);
+  vec3 cPine = srgb(0.285, 0.405, 0.235);
+  vec3 cFresh = srgb(0.430, 0.555, 0.315);
+  vec3 cTwig = srgb(0.295, 0.235, 0.165);
+
+  vec3 col = mix(cShadow, cPine, clamp(boughTip * 0.85 + needles * 0.25, 0.0, 1.0));
+  col = mix(col, cFresh, smoothstep(0.50, 0.88, needles) * boughTip * 0.78);
+  col *= 0.82 + 0.28 * fract(cl2.z * 7.13);
+  col *= 1.0 - 0.46 * clamp(crevice, 0.0, 1.0);
+  col = mix(col, cTwig, twig * 0.55);
+  col *= 0.88 + 0.24 * fineNeedles;
+  alb = col;
+
+  h = 0.26 + 0.34 * boughTip + 0.28 * needles + 0.10 * fineNeedles - 0.42 * clamp(crevice, 0.0, 1.0);
+  rough = clamp(0.76 - 0.18 * needles * boughTip + 0.16 * clamp(crevice, 0.0, 1.0), 0.44, 0.96);
+}
+`;
+
+const BARK_BODY = `
+void matSample(vec2 uv, out vec3 alb, out float h, out float rough){
+  vec2 wv = vec2(fbm(uv, 5.0, 501.0, 3, 0.55), fbm(uv, 5.0, 509.0, 3, 0.55)) - 0.5;
+  vec2 q = uv + wv * 0.028;
+  vec3 plates = voronoiP(q, vec2(14.0, 4.0), 521.0);
+  float fissure = 1.0 - smoothstep(0.015, 0.085, plates.y);
+  float fiber = fbmP(q, vec2(140.0, 24.0), 541.0, 4, 0.56);
+  float flake = fbmP(uv, vec2(32.0, 10.0), 547.0, 4, 0.55);
+  float moss = smoothstep(0.64, 0.80, fbm(uv, 7.0, 557.0, 3, 0.55));
+
+  vec3 cFissure = srgb(0.11, 0.08, 0.06);
+  vec3 cBark = srgb(0.29, 0.21, 0.15);
+  vec3 cRidge = srgb(0.41, 0.32, 0.24);
+  vec3 cMoss = srgb(0.20, 0.27, 0.14);
+
+  vec3 col = mix(cBark, cRidge, smoothstep(0.35, 0.72, flake));
+  col *= 0.80 + 0.36 * fiber;
+  col *= 0.88 + 0.22 * fract(plates.z * 6.7);
+  col = mix(col, cMoss, moss * 0.32);
+  col = mix(col, cFissure, fissure * 0.88);
+  alb = col;
+
+  h = 0.50 + 0.24 * smoothstep(0.0, 0.45, plates.y) + 0.14 * fiber + 0.08 * flake - 0.55 * fissure;
+  rough = clamp(0.88 + (fiber - 0.5) * 0.12 + fissure * 0.08, 0.72, 0.98);
 }
 `;
 
 // ============================================================ public PBR texture builders
 export function createGroundTextures(anisotropy = 8) {
-  return materialTextures(GROUND_BODY, { normalA: 0.034, name: 'ground' });
+  return materialTextures(GROUND_BODY, { normalA: 0.048, name: 'ground' });
 }
 
 export function createAsphaltTextures(anisotropy = 8) {
   // road strip: u across the 4.9 m carriageway, v along the 6.8 m tile
-  return materialTextures(ASPHALT_BODY, { w: Math.max(256, _res >> 1), h: _res, normalA: 0.0016, name: 'asphalt' });
+  return materialTextures(ASPHALT_BODY, { w: Math.max(256, _res >> 1), h: _res, normalA: 0.0018, name: 'asphalt' });
 }
 
 export function createConcreteTextures(anisotropy = 8) {
-  return materialTextures(CONCRETE_BODY, { normalA: 0.025, name: 'concrete' });
+  return materialTextures(CONCRETE_BODY, { normalA: 0.042, name: 'concrete' });
 }
 
 export function createMetalTextures(anisotropy = 8) {
-  return {
-    normalMap: bake('normal', METAL_BODY + MAIN_NORMAL, { normalA: 0.0012, name: 'metal.normal' }),
-    roughnessMap: bake('rough', METAL_BODY + MAIN_ROUGH, { name: 'metal.rough' }),
-    size: _res,
-  };
+  const s = Math.min(_res, 2048);
+  const { normalMap, roughnessMap } = bakeNormalAndRough(METAL_BODY, { w: s, h: s, normalA: 0.0045, name: 'metal' });
+  return { normalMap, roughnessMap, size: s };
+}
+
+export function createRockTextures() {
+  const s = Math.min(_res, 2048);
+  return materialTextures(ROCK_BODY, { w: s, h: s, normalA: 0.055, name: 'rock' });
+}
+
+export function createFoliageTextures() {
+  const s = Math.min(_res, 2048);
+  return materialTextures(FOLIAGE_BODY, { w: s, h: s, normalA: 0.068, name: 'foliage' });
+}
+
+export function createBarkTextures() {
+  const s = Math.min(_res, 2048);
+  return materialTextures(BARK_BODY, { w: s, h: s, normalA: 0.060, name: 'bark' });
 }
 
 // ============================================================ sky (equirectangular dusk panorama)
@@ -600,10 +760,10 @@ export function createSkyTexture() {
 }
 
 // ============================================================ FX sprites (runtime canvases)
-export function createGlowTexture(inner = 'rgba(255,255,255,1)', mid = 'rgba(255,170,80,0.75)', outer = 'rgba(255,120,30,0)', size = 256) {
+export function createGlowTexture(inner = 'rgba(255,255,255,1)', mid = 'rgba(255,170,80,0.75)', outer = 'rgba(255,120,30,0)', size = 256, tail = null) {
   const c = makeCanvas(size, size), ctx = c.getContext('2d');
   const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, inner); g.addColorStop(0.25, mid); g.addColorStop(1, outer);
+  g.addColorStop(0, inner); g.addColorStop(0.25, mid); if (tail) g.addColorStop(0.60, tail); g.addColorStop(1, outer);
   ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
   return canvasTexture(c, { srgb: true, repeat: false });
 }

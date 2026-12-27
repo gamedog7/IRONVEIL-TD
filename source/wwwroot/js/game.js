@@ -280,7 +280,11 @@ export class Game {
       }
     }
 
-    for (const e of this.enemies.slice()) e.update(dt);
+    const list = this.enemies;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (e && !e.dead) e.update(dt);
+    }
     for (const t of this.towers) t.update(dt);
     for (const t of this.ghostTowers) t.updateGhost(dt);
     this.updateProjectiles(dt);

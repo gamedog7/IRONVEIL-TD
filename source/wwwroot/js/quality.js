@@ -5,16 +5,32 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { FastBloomPass } from './fast-bloom.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+import { RayTracingPass } from './raytracing.js';
 
-// MSAA is intentionally disabled on every tier: 4x/2x HalfFloat MSAA costs 2-3x on integrated GPUs,
-// while FXAA at 0.86-1.12 DPR is visually close and keeps frame times flat.
+// Screen-space ray tracing (SSR, SSGI, AO, contact shadows, volumetric god-rays) pairs with
+// depth-guided geometric-edge AA at msaa:0 to avoid HalfFloat MSAA resolve bottlenecks on GPUs.
 // shadowEvery throttles the sun's shadow-map pass (static sun): 2-3 = update every 2nd/3rd frame.
 export const QUALITY_PRESETS = {
-  ultra: { label: '极致', scale: 1.12, shadow: 2048, shadowEvery: 1, bloom: true, msaa: 0, vfxScale: 1.25, dust: true },
-  high: { label: '高', scale: 1.0, shadow: 2048, shadowEvery: 2, bloom: true, msaa: 0, vfxScale: 1.05, dust: true },
-  balanced: { label: '均衡', scale: 0.82, shadow: 1024, shadowEvery: 2, bloom: true, msaa: 0, vfxScale: 0.95, dust: true },
-  performance: { label: '性能', scale: 0.70, shadow: 1024, shadowEvery: 3, bloom: false, msaa: 0, vfxScale: 0.8, dust: true },
-  low: { label: '流畅', scale: 0.56, shadow: 0, shadowEvery: 1, bloom: false, msaa: 0, vfxScale: 0.62, dust: false },
+  ultra: {
+    label: '极致', scale: 1.0, shadow: 4096, shadowEvery: 2, bloom: true, msaa: 0,
+    rayTrace: 2, edgeAA: true,
+    bloomStrength: 0.48, bloomRadius: 0.85, bloomThreshold: 1.24, bloomDownscale: 0.35,
+    shadowRadius: 1.15, vfxScale: 1.25, dust: true,
+  },
+  high: {
+    label: '高', scale: 1.0, shadow: 2048, shadowEvery: 2, bloom: true, msaa: 0,
+    rayTrace: 1, edgeAA: true,
+    bloomStrength: 0.54, bloomRadius: 0.90, bloomThreshold: 1.20, bloomDownscale: 0.30,
+    shadowRadius: 1.35, vfxScale: 1.05, dust: true,
+  },
+  balanced: {
+    label: '均衡', scale: 0.86, shadow: 2048, shadowEvery: 2, bloom: true, msaa: 0,
+    rayTrace: 0, edgeAA: false,
+    bloomStrength: 0.60, bloomRadius: 0.95, bloomThreshold: 1.15, bloomDownscale: 0.25,
+    shadowRadius: 1.8, vfxScale: 0.95, dust: true,
+  },
+  performance: { label: '性能', scale: 0.70, shadow: 1024, shadowEvery: 3, bloom: false, msaa: 0, rayTrace: 0, edgeAA: false, shadowRadius: 2.0, vfxScale: 0.8, dust: true },
+  low: { label: '流畅', scale: 0.56, shadow: 0, shadowEvery: 1, bloom: false, msaa: 0, rayTrace: 0, edgeAA: false, shadowRadius: 2.0, vfxScale: 0.62, dust: false },
 };
 export const TIER_ORDER = ['ultra', 'high', 'balanced', 'performance', 'low'];
 const RING = 240;
@@ -32,6 +48,7 @@ export class QualityManager {
     this.perf = app.perf;
     this.composer = null;
     this.passes = [];
+    this.rtPass = null;
     this.bloomPass = null;
     this.currentPreset = QUALITY_PRESETS.ultra;
     this.qualityKey = 'ultra';
@@ -72,9 +89,17 @@ export class QualityManager {
   }
 
   _computeDpr() {
-    const base = Math.min(window.devicePixelRatio || 1, 1.25);
+    const rawDpr = window.devicePixelRatio || 1;
+    const baseCap = (this.qualityKey === 'ultra' || this.qualityKey === 'high')
+      ? (this.isIntegrated ? 1.5 : 2.0)
+      : 1.35;
+    const base = Math.min(rawDpr, baseCap);
     const dyn = this.settings.quality === 'auto' ? this.autoDyn : 1;
-    return clamp(base * this.currentPreset.scale * dyn, 0.36, 2.6);
+    let dpr = clamp(base * this.currentPreset.scale * dyn, 0.36, 2.5);
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    const maxDim = Math.min(4096, this.renderer.capabilities.maxRenderbufferSize || 4096);
+    if (w * dpr > maxDim || h * dpr > maxDim) dpr = Math.min(dpr, maxDim / Math.max(w, h));
+    return dpr;
   }
 
   apply(key, silent = false) {
@@ -88,7 +113,7 @@ export class QualityManager {
     }
     if (this.world.dust) this.world.dust.visible = preset.dust;
     this._applyShadow(preset.shadow);
-    this._applyDprAndSize();
+    this._applyDprAndSize(false);
     this.rebuildComposer();
     this._refreshMeta();
     this._resetMeasurements(18);
@@ -105,7 +130,12 @@ export class QualityManager {
     this.shadowEvery = Math.max(1, this.currentPreset.shadowEvery || 1);
     this._shadowTick = 0;
     if (size <= 0) { sun.castShadow = false; this.renderer.shadowMap.needsUpdate = false; return; }
+    if (this.isSoftware) size = Math.min(size, 1024);
+    else if (this.isIntegrated) size = Math.min(size, 2048);
+    const maxTex = this.renderer.capabilities.maxTextureSize || 4096;
+    size = Math.min(size, maxTex);
     if (!sun.castShadow) sun.castShadow = true;
+    sun.shadow.radius = this.currentPreset.shadowRadius ?? 1.4;
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.set(size, size);
       if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -113,7 +143,7 @@ export class QualityManager {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  _applyDprAndSize() {
+  _applyDprAndSize(allowRebuild = true) {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
     this.app.viewW = w; this.app.viewH = h;
     if (this.app.rig) { this.app.rig.viewW = w; this.app.rig.viewH = h; }
@@ -124,8 +154,15 @@ export class QualityManager {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     if (this.composer) {
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(w, h);
+      const rtW = Math.max(2, Math.floor(w * dpr));
+      const rtH = Math.max(2, Math.floor(h * dpr));
+      if (allowRebuild && this.rtPass && (this.composer.renderTarget1.width !== rtW || this.composer.renderTarget1.height !== rtH)) {
+        // EffectComposer.setSize does not resize attached DepthTexture dimensions.
+        this.rebuildComposer();
+      } else {
+        this.composer.setPixelRatio(dpr);
+        this.composer.setSize(w, h);
+      }
     }
     this.perf.dpr = dpr;
     this.perf.resW = this.renderer.domElement.width;
@@ -137,42 +174,80 @@ export class QualityManager {
     this._disposeComposer();
     const preset = this.currentPreset;
     const bloomOn = !!this.settings.bloom && preset.bloom;
+    const rtQuality = (!this.isSoftware && this.settings.rayTrace !== false) ? (preset.rayTrace || 0) : 0;
+    const rtOn = rtQuality > 0;
+    const maxSamples = this.isSoftware ? 0 : (this.renderer.capabilities.maxSamples || 0);
+    // Screen-space ray tracing requires non-multisampled DepthTexture; geometric edgeAA handles silhouettes.
+    const samples = (!rtOn && preset.msaa > 0 && maxSamples > 0) ? Math.min(preset.msaa, maxSamples) : 0;
     this.perf.bloomOn = bloomOn;
-    this.perf.msaa = bloomOn ? preset.msaa : 0;
-    if (!bloomOn) { this.perf.bloomOn = false; return; }
+    this.perf.rtOn = rtOn;
+    this.perf.msaa = (bloomOn || rtOn) ? samples : 0;
+    if (!bloomOn && !rtOn) return;
     const w = Math.max(1, this.app.viewW), h = Math.max(1, this.app.viewH);
     const dpr = this.currentDpr;
-    const rt = new THREE.WebGLRenderTarget(Math.max(2, Math.floor(w * dpr)), Math.max(2, Math.floor(h * dpr)), {
-      type: THREE.HalfFloatType, samples: preset.msaa, depthBuffer: true, stencilBuffer: false,
-    });
+    const rtW = Math.max(2, Math.floor(w * dpr));
+    const rtH = Math.max(2, Math.floor(h * dpr));
+    const rtOpts = {
+      type: THREE.HalfFloatType, samples, depthBuffer: true, stencilBuffer: false,
+    };
+    if (rtOn) {
+      const dt = new THREE.DepthTexture(rtW, rtH);
+      dt.type = THREE.UnsignedIntType;
+      dt.format = THREE.DepthFormat;
+      rtOpts.depthTexture = dt;
+    }
+    const rt = new THREE.WebGLRenderTarget(rtW, rtH, rtOpts);
     const composer = new EffectComposer(this.renderer, rt);
     composer.setPixelRatio(dpr);
     composer.setSize(w, h);
     const renderPass = new RenderPass(this.scene, this.camera);
-    const bloom = new FastBloomPass(w * dpr, h * dpr, preset.bloomStrength ?? 0.82, preset.bloomRadius ?? 1.0, preset.bloomThreshold ?? 0.92);
-    const output = new OutputPass();
     composer.addPass(renderPass);
-    composer.addPass(bloom);
+    const passes = [renderPass];
+    if (rtOn) {
+      const rtPass = new RayTracingPass(this.camera, this.world, rtW, rtH, {
+        quality: rtQuality,
+        edgeAA: !!preset.edgeAA,
+      });
+      composer.addPass(rtPass);
+      passes.push(rtPass);
+      this.rtPass = rtPass;
+    }
+    if (bloomOn) {
+      const bloom = new FastBloomPass(
+        w * dpr, h * dpr,
+        preset.bloomStrength ?? 0.56,
+        preset.bloomRadius ?? 0.90,
+        preset.bloomThreshold ?? 1.18,
+        preset.bloomDownscale ?? 0.25,
+      );
+      composer.addPass(bloom);
+      passes.push(bloom);
+      this.bloomPass = bloom;
+    }
+    const output = new OutputPass();
     composer.addPass(output);
-    const passes = [renderPass, bloom, output];
-    if (preset.msaa === 0) {
+    passes.push(output);
+    if (samples === 0 && !(rtOn && preset.edgeAA)) {
       const fxaa = new FXAAPass();
       composer.addPass(fxaa);
       passes.push(fxaa);
     }
     this.composer = composer;
     this.passes = passes;
-    this.bloomPass = bloom;
   }
 
   _disposeComposer() {
     if (this.composer) {
+      try {
+        this.composer.renderTarget1?.depthTexture?.dispose();
+        this.composer.renderTarget2?.depthTexture?.dispose();
+      } catch (e) { /* ignore */ }
       for (const p of this.passes) {
         try { if (p && typeof p.dispose === 'function') p.dispose(); } catch (e) { /* ignore */ }
       }
       try { this.composer.dispose(); } catch (e) { /* ignore */ }
     }
-    this.composer = null; this.passes = []; this.bloomPass = null;
+    this.composer = null; this.passes = []; this.rtPass = null; this.bloomPass = null;
   }
 
   resize() {
@@ -335,11 +410,14 @@ export class QualityManager {
     this.renderer.info.reset();
     const sun = this.world.sun;
     if (sun && sun.castShadow) {
-      if (this.shadowEvery <= 1) {
+      const idle = this.app.state === 'menu' || this.app.paused;
+      const every = idle ? Math.max(this.shadowEvery, 4) : this.shadowEvery;
+      if (every <= 1) {
         this.renderer.shadowMap.needsUpdate = true;
       } else {
-        this._shadowTick = (this._shadowTick + 1) % this.shadowEvery;
-        this.renderer.shadowMap.needsUpdate = (this._shadowTick === 0);
+        const doShadow = (this._shadowTick % every) === 0;
+        this._shadowTick = (this._shadowTick + 1) % every;
+        this.renderer.shadowMap.needsUpdate = doShadow;
       }
     }
     if (this.composer) this.composer.render(dt);

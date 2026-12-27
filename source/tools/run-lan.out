@@ -1,0 +1,37 @@
+loading page...
+page ready
+PASS  LAN modal opens from start menu  [{"type":"lanDiscover"}]
+PASS  webview bridge detected (no unavailable banner)
+PASS  opening modal auto-sends lanDiscover
+PASS  click 创建房间 posts lanHost{port,name}
+PASS  host info shows LAN address:port  192.168.1.50:47100  /  10.0.0.8:47100
+PASS  firewall status reflects auto-allow  已自动放行（TCP 47100–47119 / UDP 47101）
+  after hello: {"errs":[],"mode":"lan","gstate":"playing","appState":"playing","inMatch":true,"connected":true,"peerName":"指挥官-B","modalHidden":true,"lanPanelHidden":false,"wcLanHidden":false}
+PASS  no exception during peerConnected/hello handling
+PASS  host sends hello to guest
+PASS  host sends start and enters LAN match  {"mode":"lan","gstate":"playing","appState":"playing","inMatch":true}
+PASS  LAN HUD visible during match  {"p":false,"w":false}
+PASS  LAN starts with 200 core / 900 credits  core=200 credits=900
+PASS  5 attack-car unit buttons rendered in #lan-units  n=5
+  incoming attack => {"err":null,"before":0,"after":1,"type":"tank","name":"重锤主战坦克","inScene":true,"progress":0.03165873360881933,"x":-50.96834126639118,"sent":[{"type":"lanSend","data":{"op":"attackAck","aid":41}}]}
+PASS  incoming attack spawns an enemy on my road  {"err":null,"before":0,"after":1,"type":"tank","name":"重锤主战坦克","inScene":true,"progress":0.03165873360881933,"x":-50.96834126639118,"sent":[{"type":"lanSend","data":{"op":"attackAck","aid":41}}]}
+PASS  attack ack (attackAck aid=41) sent back to attacker  [{"type":"lanSend","data":{"op":"attackAck","aid":41}}]
+PASS  duplicate attack (same aid) is deduped and re-acked  {"n":1,"ack":true}
+  incoming after 1.2s => {"after":1,"progress":0.03165873360881933,"hp":760,"name":"重锤主战坦克"}
+PASS  incoming enemy advances (progress > 0)  {"after":1,"progress":0.03165873360881933,"hp":760,"name":"重锤主战坦克"}
+  deploy => {"atk":{"type":"lanSend","data":{"op":"attack","unit":"scout","n":1,"aid":1}},"spent":60,"n":1,"hud":"1"}
+PASS  click deploy sends {op:attack, unit:scout, aid:1}  {"type":"lanSend","data":{"op":"attack","unit":"scout","n":1,"aid":1}}
+PASS  deploy deducts 60 credits and counts attacksSent=1  spent=60 sent=1 hud=1
+PASS  attackAck clears pending attack and updates 抵达 counter  {"acked":1,"pending":0,"hud":"1"}
+  hit => {"bonus":65,"oppHp":184,"wcHp":"敌方核心 184 / 200","lpOpp":"184 / 200","fill":"92%"}
+FAIL  hit grants dmg*4 bonus and updates opponent core HUD  {"bonus":65,"oppHp":184,"wcHp":"敌方核心 184 / 200","lpOpp":"184 / 200","fill":"92%"}
+PASS  F1 hotkey deploys attack car  {"delta":1}
+  peer tower sync => {"build":{"n":1,"type":"vulcan","level":1,"inScene":true,"extra":2,"x":6,"isGhost":true},"upg":{"level":3,"n":1},"sell":{"n":0,"inScene":false}}
+PASS  peer tower build -> red ghost tower rendered on my map  {"n":1,"type":"vulcan","level":1,"inScene":true,"extra":2,"x":6,"isGhost":true}
+PASS  peer tower upgrade -> ghost level updated to 3  {"level":3,"n":1}
+PASS  peer tower sell -> ghost removed from scene  {"n":0,"inScene":false}
+PASS  local build/upgrade/sell posts 3 tower ops to peer  {"spot":{"x":-36,"z":-12},"ok":true,"sent":[{"op":"tower","act":"build","tid":1,"type":"vulcan","gx":-36,"gz":-12,"level":1},{"op":"tower","act":"upgrade","tid":1,"level":2},{"op":"tower","act":"sell","tid":1}]}
+  peerLeft => {"gstate":"won","title":"对手撤离 · 判定胜利","resultHidden":false}
+PASS  peer leaving mid-match awards victory  {"gstate":"won","title":"对手撤离 · 判定胜利","resultHidden":false}
+PASS  no runtime errors
+SUMMARY: 26/27 passed, errors=0

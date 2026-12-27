@@ -5,10 +5,11 @@ import { WORLD, PATH_POINTS, TOWER_ORDER } from './config.js';
 import {
   resolveTextureResolution, initTextureEngine, createSkyTexture,
   createGroundTextures, createAsphaltTextures, createConcreteTextures, createMetalTextures,
+  createRockTextures, createFoliageTextures, createBarkTextures,
   createGlowTexture, createSparkTexture, createSoftSmokeTexture, createRingTexture, createMuzzleTexture,
   createScorchTexture, fbm2D,
 } from './textures.js';
-import { Merger, HDR, C, addBox, addCyl, addSphere, addTorus, createMaterials } from './geometry.js';
+import { Merger, HDR, C, addBox, addCyl, addSphere, addTorus, createMaterials, applyMetricBoxUV } from './geometry.js';
 
 function smoothstep(a, b, x) {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -22,43 +23,113 @@ function rng(seed) {
   };
 }
 
-function makeTreeGeometry() {
-  const m = new Merger();
-  addCyl(m, 0x5b4634, 0.22, 0.42, 3.2, 7, 0, 1.6, 0);
+function makeTreeParts() {
+  // Sculpted pine trunk with root flare and bark UVs
+  const trunkM = new Merger({ tileMeters: 0 });
+  const tRaw = new THREE.CylinderGeometry(0.16, 0.42, 3.6, 10, 2, false);
+  const tGeo = tRaw.index ? tRaw.toNonIndexed() : tRaw;
+  {
+    const pos = tGeo.attributes.position, uv = tGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      let x = pos.getX(i), y = pos.getY(i) + 1.8, z = pos.getZ(i);
+      const flare = y < 0.7 ? 1 + (0.7 - y) * 0.42 : 1;
+      const n = 0.94 + fbm2D(x * 3.0 + 1.2, y * 1.4 + z * 3.0, 2, 19) * 0.14;
+      pos.setXYZ(i, x * flare * n, y, z * flare * n);
+      uv.setXY(i, uv.getX(i) * 2.0, uv.getY(i) * 2.4);
+    }
+    tGeo.computeVertexNormals();
+  }
+  trunkM.addGeo(tGeo, 0xffffff, 0, 0, 0);
+  tGeo.dispose();
+
+  // Multi-tiered fluted conifer boughs with drooping tips & interior vertex AO
+  // Vertex colours carry neutral brightness/tier gradient so foliageTex albedo isn't double-darkened.
+  const crownM = new Merger({ tileMeters: 0 });
   const tiers = [
-    [2.35, 3.4, 3.6, 0x3f5e42], [1.85, 3.0, 5.25, 0x4a6c4a], [1.35, 2.6, 6.75, 0x557851], [0.82, 2.15, 8.1, 0x5e8258],
+    [2.45, 3.25, 3.55, 0xd8e0d6, 8],
+    [2.02, 2.90, 4.90, 0xe4ebe0, 7],
+    [1.58, 2.55, 6.20, 0xeef3e8, 7],
+    [1.14, 2.25, 7.38, 0xf6f9f0, 6],
+    [0.68, 1.85, 8.42, 0xffffff, 6],
   ];
-  for (const [r, h, y, col] of tiers) addCyl(m, col, 0.02, r, h, 9, 0, y, 0);
-  return m.build();
+  const colTmp = new THREE.Color();
+  for (let ti = 0; ti < tiers.length; ti++) {
+    const [r, h, cy, hex, lobes] = tiers[ti];
+    const gRaw = new THREE.CylinderGeometry(0.03, r, h, 16, 1, false);
+    const g = gRaw.index ? gRaw.toNonIndexed() : gRaw;
+    const pos = g.attributes.position, uv = g.attributes.uv;
+    const cols = new Float32Array(pos.count * 3);
+    colTmp.setHex(hex);
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      const relY = Math.max(0, Math.min(1, (vy + h * 0.5) / h));
+      const ang = Math.atan2(vz, vx);
+      const wave = 0.5 + 0.5 * Math.cos(ang * lobes + ti * 1.35);
+      const jitter = 0.92 + fbm2D(vx * 1.4 + ti * 7, vz * 1.4 + vy, 2, 41 + ti) * 0.16;
+      const radScale = (0.76 + 0.36 * wave) * jitter;
+      const droop = (1 - relY) * (0.28 * wave - 0.08);
+      pos.setXYZ(i, vx * radScale, cy + vy - droop, vz * radScale);
+      uv.setXY(i, uv.getX(i) * 3.2, uv.getY(i) * 1.8);
+      const ao = 0.62 + 0.42 * (0.35 + 0.65 * relY) * (0.45 + 0.55 * wave);
+      cols[i * 3] = colTmp.r * ao;
+      cols[i * 3 + 1] = colTmp.g * ao;
+      cols[i * 3 + 2] = colTmp.b * ao;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    crownM.geos.push(g);
+  }
+  return { trunkGeo: trunkM.build(), crownGeo: crownM.build() };
 }
 
 function makeRockGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const gRaw = new THREE.IcosahedronGeometry(1, 2);
+  const g = gRaw.index ? gRaw.toNonIndexed() : gRaw;
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = 0.72 + fbm2D(x * 1.8 + 3, z * 1.8 + y * 1.3, 3, 21) * 0.62;
-    p.setXYZ(i, x * n, y * n * 0.8, z * n);
+    const f1 = fbm2D(x * 1.6 + 3.1, z * 1.6 + y * 1.2, 4, 21);
+    const ridge = 1.0 - Math.abs(fbm2D(x * 3.2 - 1.7, z * 3.2 + y * 2.4, 3, 57) - 0.5) * 1.55;
+    const n = 0.66 + f1 * 0.44 + ridge * 0.22;
+    p.setXYZ(i, x * n, y * n * 0.78, z * n);
   }
   g.computeVertexNormals();
+  applyMetricBoxUV(g, 1.8);
   return g;
 }
 
 function makeBushGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = 0.8 + fbm2D(x * 2 + 5, z * 2 + y, 2, 33) * 0.45;
-    p.setXYZ(i, x * n, Math.max(-0.15, y * n * 0.75), z * n);
+  const m = new Merger({ tileMeters: 0 });
+  const lobes = [
+    [0, 0.08, 0, 0.94, 0.74, 0.94, 33],
+    [0.44, -0.04, 0.20, 0.66, 0.56, 0.66, 41],
+    [-0.38, -0.06, -0.14, 0.64, 0.54, 0.64, 53],
+  ];
+  for (const [ox, oy, oz, sx, sy, sz, seed] of lobes) {
+    const gRaw = new THREE.IcosahedronGeometry(1, 1);
+    const g = gRaw.index ? gRaw.toNonIndexed() : gRaw;
+    const p = g.attributes.position;
+    const uv = g.attributes.uv;
+    const cols = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const n = 0.78 + fbm2D(x * 2.4 + 5, z * 2.4 + y * 1.8, 3, seed) * 0.44;
+      const px = ox + x * sx * n, py = oy + Math.max(-0.18, y * sy * n), pz = oz + z * sz * n;
+      p.setXYZ(i, px, py, pz);
+      uv.setXY(i, (px + pz) * 0.85, py * 1.2 + px * 0.45);
+      const ao = 0.62 + 0.42 * Math.max(0, Math.min(1, (py + 0.2) / 0.9));
+      cols[i * 3] = ao; cols[i * 3 + 1] = ao; cols[i * 3 + 2] = ao;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    m.geos.push(g);
   }
-  g.computeVertexNormals();
-  return g;
+  return m.build();
 }
 
 export function createWorld(renderer, options = {}) {
   const scene = new THREE.Scene();
-  const anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const rand = rng(93217);
 
   // ---------- textures & materials (baked on the GPU: 4K / 2K / 1K depending on GPU class & quality preset) ----------
@@ -68,10 +139,13 @@ export function createWorld(renderer, options = {}) {
   const asphaltTex = createAsphaltTextures(anisotropy);
   const concreteTex = createConcreteTextures(anisotropy);
   const metalTex = createMetalTextures(anisotropy);
+  const rockTex = createRockTextures();
+  const foliageTex = createFoliageTextures();
+  const barkTex = createBarkTextures();
   const noiseNormal = metalTex.normalMap;
   const metalRough = metalTex.roughnessMap;
   const mats = createMaterials({ concrete: concreteTex, noiseNormal, metalRough });
-  const env = { mats, anisotropy, groundTex, asphaltTex, concreteTex, noiseNormal, metalRough, texRes };
+  const env = { mats, anisotropy, groundTex, asphaltTex, concreteTex, rockTex, foliageTex, barkTex, noiseNormal, metalRough, texRes };
   env.glowOrange = createGlowTexture('rgba(255,250,235,1)', 'rgba(255,165,70,0.8)', 'rgba(255,110,20,0)', 256);
   env.glowCyan = createGlowTexture('rgba(240,255,255,1)', 'rgba(80,210,255,0.75)', 'rgba(30,120,255,0)', 256);
   env.glowRed = createGlowTexture('rgba(255,240,220,1)', 'rgba(255,80,45,0.75)', 'rgba(200,20,10,0)', 256);
@@ -154,16 +228,93 @@ export function createWorld(renderer, options = {}) {
     terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     terrainGeo.computeVertexNormals();
   }
-  // tile the meadow texture 26× across the terrain via UVs (textures stay repeat=1 and are shared with the road shoulders)
+  // tile the meadow texture 36× across the terrain via UVs (textures stay repeat=1 and are shared with the road shoulders)
   {
     const uv = terrainGeo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 26, uv.getY(i) * 26);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 36, uv.getY(i) * 36);
     uv.needsUpdate = true;
   }
   const terrainMat = new THREE.MeshStandardMaterial({
-    map: groundTex.map, normalMap: groundTex.normalMap, normalScale: new THREE.Vector2(1.15, 1.15),
+    map: groundTex.map, normalMap: groundTex.normalMap, normalScale: new THREE.Vector2(1.3, 1.3),
     roughnessMap: groundTex.roughnessMap, roughness: 1.0, metalness: 0.0, vertexColors: true,
   });
+  terrainMat.customProgramCacheKey = () => 'ironveil-terrain-cliff-v2';
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRockMap = { value: rockTex.map };
+    shader.uniforms.uRockNormal = { value: rockTex.normalMap };
+    shader.uniforms.uRockRough = { value: rockTex.roughnessMap };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainPos;\nvarying vec3 vTerrainNorm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainPos = position;\nvTerrainNorm = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uRockMap;\nuniform sampler2D uRockNormal;\nuniform sampler2D uRockRough;\nvarying vec3 vTerrainPos;\nvarying vec3 vTerrainNorm;')
+      .replace('#include <map_fragment>', `
+        vec3 tWn = normalize(vTerrainNorm);
+        float cliffSlope = smoothstep(0.15, 0.36, 1.0 - clamp(tWn.y, 0.0, 1.0));
+        float cliffMask = cliffSlope * smoothstep(0.75, 2.4, vTerrainPos.y);
+        float rWx = pow(abs(tWn.x), 4.0);
+        float rWz = pow(abs(tWn.z), 4.0);
+        float rWSum = max(rWx + rWz, 1e-4);
+        rWx /= rWSum; rWz /= rWSum;
+        vec2 rUvX = vTerrainPos.zy * 0.135;
+        vec2 rUvZ = vTerrainPos.xy * 0.135;
+        vec2 rDxX = dFdx(rUvX), rDyX = dFdy(rUvX);
+        vec2 rDxZ = dFdx(rUvZ), rDyZ = dFdy(rUvZ);
+        vec3 rockCol = vec3(0.0);
+        if (cliffMask > 0.005) {
+          if (rWx > 0.02) rockCol += textureGrad(uRockMap, rUvX, rDxX, rDyX).rgb * rWx;
+          if (rWz > 0.02) rockCol += textureGrad(uRockMap, rUvZ, rDxZ, rDyZ).rgb * rWz;
+        }
+        #ifdef USE_MAP
+          vec4 grassSample = vec4(1.0);
+          if (cliffMask < 0.995) {
+            grassSample = texture2D(map, vMapUv);
+          }
+          if (cliffMask > 0.005) {
+            grassSample.rgb = (cliffMask >= 0.995) ? rockCol : mix(grassSample.rgb, rockCol, cliffMask);
+          }
+          diffuseColor *= grassSample;
+        #endif
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        float roughnessFactor = roughness;
+        #ifdef USE_ROUGHNESSMAP
+          float gRough = (cliffMask < 0.995) ? texture2D(roughnessMap, vRoughnessMapUv).g : 0.86;
+          float rockR = gRough;
+          if (cliffMask > 0.005) {
+            rockR = 0.0;
+            if (rWx > 0.02) rockR += textureGrad(uRockRough, rUvX, rDxX, rDyX).g * rWx;
+            if (rWz > 0.02) rockR += textureGrad(uRockRough, rUvZ, rDxZ, rDyZ).g * rWz;
+          }
+          roughnessFactor *= mix(gRough, rockR, cliffMask);
+        #endif
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 grassN = normal;
+          if (cliffMask < 0.995) {
+            vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0;
+            mapN.xy *= normalScale;
+            grassN = normalize(tbn * mapN);
+          }
+          if (cliffMask > 0.005) {
+            vec3 rockSum = vec3(0.0);
+            if (rWx > 0.02) {
+              vec3 rnX = textureGrad(uRockNormal, rUvX, rDxX, rDyX).xyz * 2.0 - 1.0;
+              rockSum += vec3(0.0, rnX.y, rnX.x) * (1.35 * rWx);
+            }
+            if (rWz > 0.02) {
+              vec3 rnZ = textureGrad(uRockNormal, rUvZ, rDxZ, rDyZ).xyz * 2.0 - 1.0;
+              rockSum += vec3(rnZ.x, rnZ.y, 0.0) * (1.35 * rWz);
+            }
+            vec3 rockViewN = normalize((viewMatrix * vec4(normalize(tWn + rockSum), 0.0)).xyz);
+            normal = (cliffMask >= 0.995) ? rockViewN : normalize(mix(grassN, rockViewN, cliffMask));
+          } else {
+            normal = grassN;
+          }
+        #endif
+      `);
+  };
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
   terrainMesh.matrixAutoUpdate = false;
@@ -237,6 +388,7 @@ export function createWorld(renderer, options = {}) {
     }
   }
   const curbGeo = new THREE.BoxGeometry(0.32, 0.24, 1.42);
+  applyMetricBoxUV(curbGeo, 2.6, 0.16);
   const curbs = new THREE.InstancedMesh(curbGeo, mats.concrete, curbPositions.length);
   {
     const dummy = new THREE.Object3D();
@@ -247,45 +399,45 @@ export function createWorld(renderer, options = {}) {
       dummy.updateMatrix();
       curbs.setMatrixAt(i, dummy.matrix);
     });
-    curbs.castShadow = true; curbs.receiveShadow = true;
+    curbs.castShadow = false; curbs.receiveShadow = true;
     curbs.instanceMatrix.needsUpdate = true;
     scene.add(curbs);
   }
 
   // ---------- sky & lighting ----------
-  scene.fog = new THREE.Fog(0xb9b2aa, 74, 200);
+  scene.fog = new THREE.Fog(0xbab3ab, 150, 380);
   const skyTex = createSkyTexture();
   const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false });
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(420, 40, 24), skyMat);
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(420, 48, 28), skyMat);
   skyMesh.rotation.y = 0.0;
   skyMesh.frustumCulled = false;
   skyMesh.renderOrder = -10;
   scene.add(skyMesh);
 
-  const hemi = new THREE.HemisphereLight(0xa7c7ff, 0x5c4c3a, 1.28);
+  const hemi = new THREE.HemisphereLight(0xa7c7ff, 0x5c4c3a, 1.04);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffd4a4, 3.15);
+  const sun = new THREE.DirectionalLight(0xffd4a4, 3.35);
   sun.position.set(-38, 47, 27);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -48; sun.shadow.camera.right = 48;
-  sun.shadow.camera.top = 42; sun.shadow.camera.bottom = -42;
-  sun.shadow.camera.near = 2; sun.shadow.camera.far = 145;
-  sun.shadow.bias = -0.00035; sun.shadow.normalBias = 0.045;
-  sun.shadow.radius = 2.2;
+  sun.shadow.camera.left = -56; sun.shadow.camera.right = 56;
+  sun.shadow.camera.top = 48; sun.shadow.camera.bottom = -48;
+  sun.shadow.camera.near = 2; sun.shadow.camera.far = 155;
+  sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.024;
+  sun.shadow.radius = 1.15;
   scene.add(sun); scene.add(sun.target);
   sun.target.position.set(0, 0, 0);
-  const fill = new THREE.DirectionalLight(0x86aef0, 0.42);
+  const fill = new THREE.DirectionalLight(0x86aef0, 0.45);
   fill.position.set(30, 18, -26);
   scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xffa866, 0.38);
+  const rim = new THREE.DirectionalLight(0xffa866, 0.42);
   rim.position.set(-18, 10, -34);
   scene.add(rim);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.62;
+  scene.environmentIntensity = 0.56;
   pmrem.dispose();
 
   // atmospheric dust motes
@@ -309,9 +461,9 @@ export function createWorld(renderer, options = {}) {
   scene.add(dust);
 
   // ---------- static props / core ----------
-  const propsConcrete = new Merger();
-  const propsMetal = new Merger();
-  const propsGlow = new Merger();
+  const propsConcrete = new Merger({ tileMeters: 2.8 });
+  const propsMetal = new Merger({ tileMeters: 2.2 });
+  const propsGlow = new Merger({ tileMeters: 0 });
   const colliders = [];
 
   // subtle scorched decals on shoulders (merged into one canvas texture-free transparent plane set? skip heavy decals)
@@ -347,8 +499,9 @@ export function createWorld(renderer, options = {}) {
   function addWatchtower(x, z) {
     const y = terrainHeight(x, z);
     const tx = x, tz = z, ty = y;
-    // 4 legs
+    // 4 legs + concrete pedestal footings
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      addBox(propsConcrete, C.concrete, 0.64, 0.44, 0.64, tx + sx * 1.44, ty + 0.16, tz + sz * 1.44, 0, 0, 0, 0.04);
       addBox(propsMetal, C.gunmetal, 0.22, 8.2, 0.22, tx + sx * 1.25, ty + 4.1, tz + sz * 1.25, sz * -0.055, 0, sx * 0.055, 0.03);
     }
     for (let lvl = 1; lvl <= 3; lvl++) {
@@ -359,22 +512,36 @@ export function createWorld(renderer, options = {}) {
       addBox(propsMetal, C.steel, 0.12, 0.12, sp * 2, tx + sp, yy, tz, 0, 0, 0, 0.02);
       addBox(propsMetal, C.steel, 0.12, 0.12, sp * 2, tx - sp, yy, tz, 0, 0, 0, 0.02);
     }
-    // platform + cabin
-    addBox(propsMetal, C.dark, 4.2, 0.26, 4.2, tx, ty + 8.25, tz, 0, 0, 0, 0.06);
-    addBox(propsConcrete, C.concrete, 3.4, 2.1, 3.4, tx, ty + 9.35, tz, 0, 0, 0, 0.08);
-    addBox(propsMetal, C.oliveDark, 3.7, 0.24, 3.7, tx, ty + 10.52, tz, 0, 0, 0, 0.06);
-    addBox(propsMetal, C.dark, 3.5, 0.2, 3.5, tx, ty + 10.75, tz, 0, 0, 0, 0.08);
-    // slit window glow
-    for (const [ox, oz, w, d] of [[0, 1.72, 2.3, 0.05], [0, -1.72, 2.3, 0.05], [1.72, 0, 0.05, 2.3], [-1.72, 0, 0.05, 2.3]]) {
-      addBox(propsGlow, HDR.warmWhite, w, 0.16, d, tx + ox, ty + 9.65, tz + oz);
+    // platform + guardrail + armored cabin facades
+    addBox(propsMetal, C.dark, 4.3, 0.26, 4.3, tx, ty + 8.25, tz, 0, 0, 0, 0.06);
+    for (const s of [-1, 1]) {
+      addBox(propsMetal, C.steel, 4.2, 0.07, 0.07, tx, ty + 8.95, tz + s * 2.08, 0, 0, 0, 0.01);
+      addBox(propsMetal, C.steel, 0.07, 0.07, 4.2, tx + s * 2.08, ty + 8.95, tz, 0, 0, 0, 0.01);
+      for (const k of [-2.05, -0.7, 0.7, 2.05]) {
+        addBox(propsMetal, C.gunmetal, 0.07, 0.62, 0.07, tx + k, ty + 8.66, tz + s * 2.08, 0, 0, 0, 0.01);
+        addBox(propsMetal, C.gunmetal, 0.07, 0.62, 0.07, tx + s * 2.08, ty + 8.66, tz + k, 0, 0, 0, 0.01);
+      }
     }
-    addCyl(propsMetal, C.dark, 0.06, 0.09, 2.8, 6, tx, ty + 12.2, tz);
+    addBox(propsConcrete, C.concrete, 3.4, 2.1, 3.4, tx, ty + 9.35, tz, 0, 0, 0, 0.06);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      addBox(propsMetal, C.gunmetal, 0.26, 2.14, 0.26, tx + sx * 1.66, ty + 9.35, tz + sz * 1.66, 0, 0, 0, 0.03);
+    }
+    addBox(propsMetal, C.oliveDark, 3.76, 0.24, 3.76, tx, ty + 10.52, tz, 0, 0, 0, 0.06);
+    addBox(propsMetal, C.dark, 3.5, 0.2, 3.5, tx, ty + 10.75, tz, 0, 0, 0, 0.08);
+    // framed slit window + center mullion
+    for (const [ox, oz, w, d] of [[0, 1.72, 2.3, 0.05], [0, -1.72, 2.3, 0.05], [1.72, 0, 0.05, 2.3], [-1.72, 0, 0.05, 2.3]]) {
+      const horiz = w > d;
+      addBox(propsMetal, C.darkest, horiz ? 2.48 : 0.09, 0.28, horiz ? 0.09 : 2.48, tx + ox, ty + 9.65, tz + oz, 0, 0, 0, 0.01);
+      addBox(propsGlow, HDR.warmWhite, w, 0.16, d, tx + ox, ty + 9.65, tz + oz);
+      addBox(propsMetal, C.gunmetal, horiz ? 0.09 : 0.11, 0.26, horiz ? 0.11 : 0.09, tx + ox, ty + 9.65, tz + oz);
+    }
+    addCyl(propsMetal, C.dark, 0.06, 0.09, 2.8, 8, tx, ty + 12.2, tz);
     addSphere(propsGlow, HDR.red, 0.13, tx, ty + 13.65, tz, 1, 1, 1, true);
     addSphere(propsGlow, HDR.red, 0.1, tx + 0.95, ty + 9.55, tz + 1.3, 1, 1, 1, true);
     // sandbag wall around base
     for (let i = 0; i < 10; i++) {
       const a = i / 10 * Math.PI * 2;
-      addBox(propsConcrete, 0xffffff, 1.05, 0.55, 0.55, tx + Math.sin(a) * 2.7, ty + 0.34 + (i % 2) * 0.22, tz + Math.cos(a) * 2.7, 0, a, 0, 0.14);
+      addBox(propsConcrete, 0xd4c8ae, 1.05, 0.55, 0.55, tx + Math.sin(a) * 2.7, ty + 0.34 + (i % 2) * 0.22, tz + Math.cos(a) * 2.7, 0, a, 0, 0.14);
     }
     colliders.push({ x: tx, z: tz, r: 4.0 });
   }
@@ -424,12 +591,18 @@ export function createWorld(renderer, options = {}) {
   for (const [x, z, yaw, kind] of extras) {
     const y = terrainHeight(x, z);
     if (kind === 'barrier') {
-      addBox(propsConcrete, 0xe4dfd2, 2.3, 1.15, 1.15, x, y + 0.58, z, 0, yaw, 0, 0.1);
+      addBox(propsConcrete, 0xe4dfd2, 2.3, 1.15, 1.15, x, y + 0.58, z, 0, yaw, 0, 0.08);
       addBox(propsMetal, C.gunmetal, 2.36, 0.12, 1.2, x, y + 1.1, z, 0, yaw, 0, 0.04);
+      addBox(propsMetal, C.dark, 2.38, 0.14, 1.22, x, y + 0.12, z, 0, yaw, 0, 0.03);
+      for (const s of [-0.72, 0, 0.72]) {
+        const rx = x + Math.cos(yaw) * s, rz = z - Math.sin(yaw) * s;
+        addBox(propsMetal, C.steel, 0.09, 1.14, 1.22, rx, y + 0.58, rz, 0, yaw, 0, 0.015);
+      }
       colliders.push({ x, z, r: 1.9 });
     } else {
       addBox(propsMetal, C.oliveDark, 1.45, 1.0, 1.15, x, y + 0.5, z, 0, yaw, 0, 0.07);
       addBox(propsMetal, C.olive, 1.48, 0.12, 1.18, x, y + 0.84, z, 0, yaw, 0, 0.03);
+      addBox(propsMetal, C.yellowPaint, 1.50, 0.08, 0.12, x, y + 0.58, z, 0, yaw, 0, 0.01);
       addBox(propsMetal, C.gunmetal, 1.3, 0.82, 0.2, x + 0.95, y + 0.42, z + 0.26, 0, yaw + 0.3, 0, 0.05);
       colliders.push({ x, z, r: 1.55 });
     }
@@ -462,19 +635,20 @@ export function createWorld(renderer, options = {}) {
   scene.add(propsGlowMesh);
 
   // warm lamp glow sprites
+  const lampGlowTex = createGlowTexture('rgba(255,248,225,0.95)', 'rgba(255,165,70,0.34)', 'rgba(255,110,20,0)', 256, 'rgba(255,135,40,0.08)');
   for (const lp of lampPositions) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: env.glowOrange, color: 0xffd7a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.8, fog: false,
+      map: lampGlowTex, color: 0xffd7a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.52, fog: false,
     }));
     s.position.set(lp.x, lp.y, lp.z);
-    s.scale.setScalar(4.0);
+    s.scale.setScalar(2.8);
     scene.add(s);
   }
 
   // ---------- COMMAND CORE ----------
   const coreGroup = new THREE.Group();
   coreGroup.position.set(WORLD.corePos.x, 0.42, WORLD.corePos.z);
-  const coreConc = new Merger(), coreMetal = new Merger(), coreGlow = new Merger();
+  const coreConc = new Merger({ tileMeters: 2.8 }), coreMetal = new Merger({ tileMeters: 2.2 }), coreGlow = new Merger({ tileMeters: 0 });
   // octagonal foundation + stepped tiers
   addBox(coreConc, C.concrete, 8.6, 1.35, 8.4, 0, 0.67, 0, 0, 0, 0, 0.28);
   addBox(coreConc, 0xf6f1e6, 7.4, 1.1, 7.2, 0, 1.75, 0, 0, 0, 0, 0.22);
@@ -529,7 +703,7 @@ export function createWorld(renderer, options = {}) {
   coreGroup.add(coreGlowMesh);
 
   // rotating radar dish
-  const radarM = new Merger(), radarG = new Merger();
+  const radarM = new Merger({ tileMeters: 2.0 }), radarG = new Merger({ tileMeters: 0 });
   addBox(radarM, C.gunmetal, 0.55, 0.55, 0.9, 0, 0.4, 0.1, 0, 0, 0, 0.08);
   addCyl(radarM, 0xdcd9cf, 2.1, 1.35, 0.42, 18, 0, 1.22, 0.88, -0.35, 0, 0);
   addCyl(radarM, C.dark, 0.09, 0.09, 0.85, 8, 0, 1.38, 1.15, -0.35 + Math.PI / 2, 0, 0);
@@ -558,8 +732,15 @@ export function createWorld(renderer, options = {}) {
   colliders.push({ x: WORLD.corePos.x, z: WORLD.corePos.z, r: 6.2 });
 
   // ---------- vegetation ----------
-  const treeGeo = makeTreeGeometry();
-  const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.0, color: 0xffffff });
+  const { trunkGeo, crownGeo } = makeTreeParts();
+  const treeTrunkMat = new THREE.MeshStandardMaterial({
+    map: barkTex.map, normalMap: barkTex.normalMap, normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: barkTex.roughnessMap, roughness: 1.0, metalness: 0.0, color: 0xffffff,
+  });
+  const foliageMat = new THREE.MeshStandardMaterial({
+    map: foliageTex.map, normalMap: foliageTex.normalMap, normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: foliageTex.roughnessMap, roughness: 1.0, metalness: 0.0, vertexColors: true, color: 0xffffff,
+  });
   const treePos = [];
   let guard = 0;
   while (treePos.length < 330 && guard++ < 8000) {
@@ -572,9 +753,10 @@ export function createWorld(renderer, options = {}) {
     if (z > 22.5 && rand() < 0.8) continue;
     if (e < 0.82 || e > 1.75) continue;
     if (x < -38 && z > 8 && z < 24 && Math.abs(z - 12) < 4) continue; // keep watchtower clear
-    treePos.push({ x, z, s: 0.68 + rand() * 0.72, yaw: rand() * Math.PI * 2, tint: 0.82 + rand() * 0.28, hue: rand() });
+    treePos.push({ x, z, s: 0.68 + rand() * 0.72, yaw: rand() * Math.PI * 2, tint: 0.84 + rand() * 0.28, hue: rand() });
   }
-  const trees = new THREE.InstancedMesh(treeGeo, foliageMat, treePos.length);
+  const treeTrunks = new THREE.InstancedMesh(trunkGeo, treeTrunkMat, treePos.length);
+  const trees = new THREE.InstancedMesh(crownGeo, foliageMat, treePos.length);
   {
     const dummy = new THREE.Object3D(), col = new THREE.Color();
     treePos.forEach((t, i) => {
@@ -582,18 +764,26 @@ export function createWorld(renderer, options = {}) {
       dummy.rotation.set((rand() - 0.5) * 0.06, t.yaw, (rand() - 0.5) * 0.06);
       dummy.scale.set(t.s * (0.85 + t.hue * 0.25), t.s, t.s * (0.85 + (1 - t.hue) * 0.25));
       dummy.updateMatrix();
+      treeTrunks.setMatrixAt(i, dummy.matrix);
       trees.setMatrixAt(i, dummy.matrix);
       col.setRGB(t.tint * (0.92 + t.hue * 0.14), t.tint, t.tint * (0.9 + (1 - t.hue) * 0.14));
       trees.setColorAt(i, col);
     });
-    trees.castShadow = true; trees.receiveShadow = false;
+    treeTrunks.castShadow = true; treeTrunks.receiveShadow = true;
+    treeTrunks.instanceMatrix.needsUpdate = true;
+    treeTrunks.frustumCulled = false;
+    scene.add(treeTrunks);
+    trees.castShadow = true; trees.receiveShadow = true;
     trees.instanceMatrix.needsUpdate = true; if (trees.instanceColor) trees.instanceColor.needsUpdate = true;
     trees.frustumCulled = false;
     scene.add(trees);
   }
 
   const rockGeo = makeRockGeometry();
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0, metalness: 0.02, flatShading: true, map: concreteTex.map, normalMap: concreteTex.normalMap, roughnessMap: concreteTex.roughnessMap });
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0xdcd7cf, roughness: 1.0, metalness: 0.03,
+    map: rockTex.map, normalMap: rockTex.normalMap, normalScale: new THREE.Vector2(1.4, 1.4), roughnessMap: rockTex.roughnessMap,
+  });
   const rockData = [];
   guard = 0;
   while (rockData.length < 125 && guard++ < 5000) {
@@ -604,7 +794,7 @@ export function createWorld(renderer, options = {}) {
     if (pathDistance(x, z).dist < 4.8) continue;
     if (Math.hypot(x - WORLD.corePos.x, z - WORLD.corePos.z) < 14) continue;
     const s = 0.45 + Math.pow(rand(), 2.2) * 4.2;
-    rockData.push({ x, z, s, yaw: rand() * Math.PI * 2, sy: 0.55 + rand() * 0.55, shade: 0.52 + rand() * 0.28 });
+    rockData.push({ x, z, s, yaw: rand() * Math.PI * 2, sy: 0.55 + rand() * 0.55, shade: 0.72 + rand() * 0.30 });
   }
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockData.length);
   {
@@ -615,7 +805,7 @@ export function createWorld(renderer, options = {}) {
       dummy.scale.set(r.s * (0.8 + rand() * 0.5), r.s * r.sy, r.s * (0.8 + rand() * 0.5));
       dummy.updateMatrix();
       rocks.setMatrixAt(i, dummy.matrix);
-      col.setRGB(r.shade * 1.08, r.shade, r.shade * 0.92);
+      col.setRGB(r.shade * 1.04, r.shade, r.shade * 0.94);
       rocks.setColorAt(i, col);
     });
     rocks.castShadow = true; rocks.receiveShadow = true;
@@ -626,7 +816,10 @@ export function createWorld(renderer, options = {}) {
 
   // low bushes around the valley fringe
   const bushGeo = makeBushGeometry();
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0, flatShading: true });
+  const bushMat = new THREE.MeshStandardMaterial({
+    map: foliageTex.map, normalMap: foliageTex.normalMap, normalScale: new THREE.Vector2(1.2, 1.2),
+    roughnessMap: foliageTex.roughnessMap, roughness: 1.0, metalness: 0.0, vertexColors: true, color: 0xffffff,
+  });
   const bushData = [];
   guard = 0;
   while (bushData.length < 150 && guard++ < 5000) {
@@ -635,21 +828,21 @@ export function createWorld(renderer, options = {}) {
     if (inBuild) continue;
     if (pathDistance(x, z).dist < 5.0) continue;
     if (Math.hypot(x - WORLD.corePos.x, z - WORLD.corePos.z) < 12.5) continue;
-    bushData.push({ x, z, s: 0.45 + rand() * 0.95, yaw: rand() * 6.28, g: 0.65 + rand() * 0.5 });
+    bushData.push({ x, z, s: 0.45 + rand() * 0.95, yaw: rand() * 6.28, g: 0.72 + rand() * 0.45 });
   }
   const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushData.length);
   {
     const dummy = new THREE.Object3D(), col = new THREE.Color();
     bushData.forEach((b, i) => {
-      dummy.position.set(b.x, terrainHeight(b.x, b.z) + b.s * 0.35, b.z);
+      dummy.position.set(b.x, terrainHeight(b.x, b.z) + b.s * 0.30, b.z);
       dummy.rotation.set(0, b.yaw, 0);
-      dummy.scale.set(b.s * 1.4, b.s * 0.8, b.s * 1.1);
+      dummy.scale.set(b.s * 1.35, b.s * 0.85, b.s * 1.1);
       dummy.updateMatrix();
       bushes.setMatrixAt(i, dummy.matrix);
-      col.setRGB(0.27 * b.g, 0.36 * b.g, 0.21 * b.g);
+      col.setRGB(0.86 * b.g, 0.98 * b.g, 0.80 * b.g);
       bushes.setColorAt(i, col);
     });
-    bushes.receiveShadow = true;
+    bushes.castShadow = false; bushes.receiveShadow = true;
     bushes.instanceMatrix.needsUpdate = true; if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
     bushes.frustumCulled = false;
     scene.add(bushes);
@@ -691,7 +884,7 @@ export function createWorld(renderer, options = {}) {
   }
 
   return {
-    scene, curve, pathLength, coarse, env, mats, sun, hemi, fill, rim, groundTex, asphaltTex, concreteTex, noiseNormal, texRes,
+    scene, curve, pathLength, coarse, env, mats, sun, hemi, fill, rim, groundTex, asphaltTex, concreteTex, rockTex, foliageTex, barkTex, noiseNormal, texRes,
     terrainMesh, roadMesh, coreGroup, coreRingMat, coreLight, colliders, centerTarget: new THREE.Vector3(0.5, 0.8, 0.6),
     pathDistance, terrainHeight, getPathSample, canBuildAt, update, flyingStart, coreTarget,
     skyMesh, dust,

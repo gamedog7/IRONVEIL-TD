@@ -189,7 +189,7 @@ export class UI {
       resultCard: document.querySelector('.result-card'), resultEyebrow: $('result-eyebrow'), resultTitle: $('result-title'), resultSub: $('result-sub'), resultGrade: $('result-grade'), resultStats: $('result-stats'),
       settingsClose: this.settingsModal.querySelector('[data-close="settings-modal"]'),
       devClose: this.devModal.querySelector('[data-close="dev-modal"]'),
-      setQuality: $('set-quality'), setFps: $('set-fps'), setBloom: $('set-bloom'), setPerf: $('set-perf'), setShake: $('set-shake'), setSound: $('set-sound'), setVolume: $('set-volume'), setVolumeLabel: $('set-volume-label'), setEffective: $('set-effective-label'),
+      setQuality: $('set-quality'), setFps: $('set-fps'), setRt: $('set-rt'), setBloom: $('set-bloom'), setPerf: $('set-perf'), setShake: $('set-shake'), setSound: $('set-sound'), setVolume: $('set-volume'), setVolumeLabel: $('set-volume-label'), setEffective: $('set-effective-label'),
       devKeyInput: $('dev-key-input'), devKeyToggle: $('dev-key-toggle'), devCharCount: $('dev-char-count'), devError: $('dev-error'), btnDevUnlock: $('btn-dev-unlock'), devDialog: this.devModal.querySelector('.dev-dialog'),
       devTitle: this.devModal.querySelector('.dev-dialog h3'),
       devInfCredits: $('dev-inf-credits'), devCoreInv: $('dev-core-inv'), devWireframe: $('dev-wireframe'),
@@ -254,9 +254,9 @@ export class UI {
     this.elements.setFps.addEventListener('change', (e) => {
       this.app.updateSetting('targetFps', Number(e.target.value));
     });
-    for (const k of ['bloom', 'perf', 'shake', 'sound']) {
-      const map = { bloom: 'bloom', perf: 'showPerfHud', shake: 'shake', sound: 'sound' };
-      const input = { bloom: this.elements.setBloom, perf: this.elements.setPerf, shake: this.elements.setShake, sound: this.elements.setSound }[k];
+    for (const k of ['rt', 'bloom', 'perf', 'shake', 'sound']) {
+      const map = { rt: 'rayTrace', bloom: 'bloom', perf: 'showPerfHud', shake: 'shake', sound: 'sound' };
+      const input = { rt: this.elements.setRt, bloom: this.elements.setBloom, perf: this.elements.setPerf, shake: this.elements.setShake, sound: this.elements.setSound }[k];
       input.addEventListener('change', () => {
         this.app.updateSetting(map[k], input.checked);
         if (k === 'perf') this._syncSettingsControls();
@@ -818,6 +818,7 @@ export class UI {
     const s = this.app.settings;
     c(this.elements.setQuality, s.quality);
     c(this.elements.setFps, String(s.targetFps));
+    if (this.elements.setRt) this.elements.setRt.checked = s.rayTrace !== false;
     this.elements.setBloom.checked = !!s.bloom;
     this.elements.setPerf.checked = !!s.showPerfHud;
     this.elements.setShake.checked = !!s.shake;
@@ -1590,10 +1591,11 @@ export class UI {
     set(e.pmLow, `${Math.round(p.low1)}`);
     set(e.pmRes, `${p.resW}×${p.resH}`);
     set(e.pmCalls, String(p.calls));
-    set(e.pmQ, `${p.qualityLabel} ${p.dpr.toFixed(2)}× · 贴图${p.texRes ? texLabel(p.texRes) : '—'}`);
+    const rtTag = p.rtOn ? ' · 光追' : '';
+    set(e.pmQ, `${p.qualityLabel}${rtTag} ${p.dpr.toFixed(2)}× · 贴图${p.texRes ? texLabel(p.texRes) : '—'}`);
     e.perfBar.classList.toggle('hidden', !this.app.settings.showPerfHud);
     if (this.isSettingsOpen()) {
-      const eff = `${p.auto ? '自动控制' : '手动预设'} · ${p.qualityLabel} · 渲染像素比 ${p.dpr.toFixed(2)}× · 贴图 ${p.texRes ? texLabel(p.texRes) + ' 级' : '—'} · 目标 ${target > 0 ? target + ' FPS' : '无限制'}`;
+      const eff = `${p.auto ? '自动控制' : '手动预设'} · ${p.qualityLabel}${rtTag} · 渲染像素比 ${p.dpr.toFixed(2)}× · 贴图 ${p.texRes ? texLabel(p.texRes) + ' 级' : '—'} · 目标 ${target > 0 ? target + ' FPS' : '无限制'}`;
       if (e.setEffective.textContent !== eff) e.setEffective.textContent = eff;
     }
   }

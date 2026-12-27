@@ -25,10 +25,59 @@ const _quat = new THREE.Quaternion();
 const _eul = new THREE.Euler();
 const _mat = new THREE.Matrix4();
 
+export function applyMetricBoxUV(geo, tileMeters = 2.6, yOffset = 0, sx = 1, sy = 1, sz = 1) {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  let uv = geo.attributes.uv;
+  if (!pos || !norm) return geo;
+  if (!uv) {
+    uv = new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2);
+    geo.setAttribute('uv', uv);
+  }
+  const invS = 1 / Math.max(0.05, tileMeters);
+  const invX = 1 / (Math.abs(sx) || 1), invY = 1 / (Math.abs(sy) || 1), invZ = 1 / (Math.abs(sz) || 1);
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i) * sx, py = pos.getY(i) * sy, pz = pos.getZ(i) * sz;
+    const nx = Math.abs(norm.getX(i) * invX), ny = Math.abs(norm.getY(i) * invY), nz = Math.abs(norm.getZ(i) * invZ);
+    if (ny >= nx && ny >= nz) uv.setXY(i, px * invS + 0.25, pz * invS + 0.25);
+    else if (nx >= nz) uv.setXY(i, pz * invS + 0.25, (py + yOffset) * invS + 0.125);
+    else uv.setXY(i, px * invS + 0.25, (py + yOffset) * invS + 0.125);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function applyMetricGeoUV(g, srcGeo, sx, sy, sz, tileMeters, yOffset = 0) {
+  const kind = srcGeo.type || '';
+  if (kind === 'BoxGeometry' || kind === 'RoundedBoxGeometry') {
+    applyMetricBoxUV(g, tileMeters, yOffset, sx, sy, sz);
+    return;
+  }
+  const uv = g.attributes.uv;
+  if (!uv) return;
+  if (kind === 'CylinderGeometry') {
+    const p = srcGeo.parameters || {};
+    const r = Math.max(Math.abs(p.radiusTop || 0), Math.abs(p.radiusBottom || 0), 0.25) * Math.max(Math.abs(sx), Math.abs(sz));
+    const uReps = Math.max(1, Math.round((2 * Math.PI * r) / tileMeters));
+    const vScale = Math.max(0.15, Math.abs(sy) * (p.height || 1) / tileMeters);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * uReps, uv.getY(i) * vScale);
+    uv.needsUpdate = true;
+  } else if (kind === 'SphereGeometry' || kind === 'TorusGeometry') {
+    const r = Math.max(Math.abs(sx), Math.abs(sy), Math.abs(sz));
+    const reps = Math.max(1, Math.round((2 * Math.PI * r) / tileMeters));
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * reps, uv.getY(i) * Math.max(1, Math.round(reps * 0.5)));
+    uv.needsUpdate = true;
+  }
+}
+
 export class Merger {
-  constructor() { this.geos = []; }
+  constructor(opts = {}) {
+    this.geos = [];
+    this.tileMeters = opts.tileMeters ?? 2.2;
+  }
   addGeo(geometry, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    if (this.tileMeters > 0) applyMetricGeoUV(g, geometry, sx, sy, sz, this.tileMeters, y);
     _eul.set(rx, ry, rz, 'XYZ');
     _quat.setFromEuler(_eul);
     _mat.compose(_pos.set(x, y, z), _quat, _scl.set(sx, sy, sz));
@@ -107,14 +156,14 @@ export const C = {
 // ---------- material library ----------
 export function createMaterials(tex) {
   const concrete = new THREE.MeshStandardMaterial({
-    map: tex.concrete.map, normalMap: tex.concrete.normalMap, normalScale: new THREE.Vector2(0.85, 0.85),
+    map: tex.concrete.map, normalMap: tex.concrete.normalMap, normalScale: new THREE.Vector2(1.22, 1.22),
     roughnessMap: tex.concrete.roughnessMap, roughness: 1.0, metalness: 0.03, color: 0xffffff,
   });
   const concreteVC = concrete.clone(); concreteVC.vertexColors = true;
   const metalVC = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 1.0, metalness: 0.62, normalMap: tex.noiseNormal,
-    normalScale: new THREE.Vector2(0.28, 0.28), roughnessMap: tex.metalRough || null,
-    envMapIntensity: 1.05,
+    vertexColors: true, roughness: 1.0, metalness: 0.64, normalMap: tex.noiseNormal,
+    normalScale: new THREE.Vector2(0.56, 0.56), roughnessMap: tex.metalRough || null,
+    envMapIntensity: 1.0,
   });
   const glowVC = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
   const glowTower = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });

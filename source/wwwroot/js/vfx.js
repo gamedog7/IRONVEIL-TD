@@ -62,6 +62,8 @@ export class VfxSystem {
   }
 
   _initLightning() {
+    this._jagPool = [];
+    for (let i = 0; i < 24; i++) this._jagPool.push(new THREE.Vector3());
     this.lightnings = [];
     for (let i = 0; i < 9; i++) {
       const MAXP = 22;
@@ -76,7 +78,9 @@ export class VfxSystem {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.frustumCulled = false; mesh.visible = false;
       this.scene.add(mesh);
-      this.lightnings.push({ mesh, geo, mat, life: 0, maxLife: 0.2, pts: [], seed: 0, width: 0.16, active: false });
+      const pts = [];
+      for (let k = 0; k < 8; k++) pts.push(new THREE.Vector3());
+      this.lightnings.push({ mesh, geo, mat, life: 0, maxLife: 0.2, pts, ptCount: 0, seed: 0, width: 0.16, active: false });
     }
   }
 
@@ -185,7 +189,9 @@ export class VfxSystem {
 
   spawnLightning(points, opts = {}) {
     const slot = this.lightnings.find(l => !l.active) || this.lightnings[0];
-    slot.pts = points.map(p => p.clone());
+    const n = Math.min(points.length, slot.pts.length);
+    for (let i = 0; i < n; i++) slot.pts[i].copy(points[i]);
+    slot.ptCount = n;
     slot.life = opts.life || 0.2; slot.maxLife = slot.life; slot.seed = this.rand() * 1000;
     slot.width = opts.width || 0.18;
     const c = opts.color || [0.95, 0.6, 2.6];
@@ -365,16 +371,15 @@ export class VfxSystem {
       const fade = Math.min(1, l.life / l.maxLife * 1.8);
       l.mat.opacity = fade;
       const pts = l.pts;
-      const nSeg = Math.max(2, pts.length);
-      const detail = Math.min(21, (nSeg - 1) * 3 + 1);
+      const nSeg = Math.max(2, l.ptCount || pts.length);
       const pos = l.geo.attributes.position.array;
-      // generate jagged points
-      const jag = [];
+      // generate jagged points into pre-allocated pool (zero per-frame Vector3 allocations)
+      let jagLen = 0;
       const t = this.time * 60 + l.seed;
       for (let s = 0; s < nSeg - 1; s++) {
         const a = pts[s], b = pts[s + 1];
         const sub = 3;
-        for (let k = 0; k < sub; k++) {
+        for (let k = 0; k < sub && jagLen < this._jagPool.length - 1; k++) {
           const f = k / sub;
           const amp = (s === 0 && k === 0) ? 0 : (0.55 * l.width * 2.2);
           const j1 = (Math.sin(t * 1.7 + s * 9.3 + k * 5.1) + Math.sin(t * 2.9 + s * 3.7 + k * 11.7)) * 0.5 * amp * (k === 0 ? 0.6 : 1);
@@ -384,24 +389,24 @@ export class VfxSystem {
           if (_v3.lengthSq() < 0.01) _v3.set(1, 0, 0);
           _v1.addScaledVector(_v3, j1);
           _v1.y += Math.cos(t * 2.1 + s * 4.4 + k * 7.7) * amp * 0.55 * (k === 0 ? 0.5 : 1);
-          jag.push(_v1.clone());
+          this._jagPool[jagLen++].copy(_v1);
         }
       }
-      jag.push(pts[nSeg - 1].clone());
+      this._jagPool[jagLen++].copy(pts[nSeg - 1]);
       // camera-facing ribbon
-      for (let i = 0; i < jag.length; i++) {
-        const p = jag[i];
-        const prev = jag[Math.max(0, i - 1)], next = jag[Math.min(jag.length - 1, i + 1)];
+      for (let i = 0; i < jagLen; i++) {
+        const p = this._jagPool[i];
+        const prev = this._jagPool[Math.max(0, i - 1)], next = this._jagPool[Math.min(jagLen - 1, i + 1)];
         _v1.subVectors(next, prev).normalize();
         _v2.subVectors(camPos, p).normalize();
         _v3.crossVectors(_v1, _v2).normalize();
-        const w = l.width * (0.65 + 0.35 * Math.sin(Math.PI * i / Math.max(1, jag.length - 1))) * (0.75 + 0.25 * fade);
+        const w = l.width * (0.65 + 0.35 * Math.sin(Math.PI * i / Math.max(1, jagLen - 1))) * (0.75 + 0.25 * fade);
         const o = i * 6;
         pos[o] = p.x + _v3.x * w; pos[o + 1] = p.y + _v3.y * w; pos[o + 2] = p.z + _v3.z * w;
         pos[o + 3] = p.x - _v3.x * w; pos[o + 4] = p.y - _v3.y * w; pos[o + 5] = p.z - _v3.z * w;
       }
       l.geo.attributes.position.needsUpdate = true;
-      l.geo.setDrawRange(0, Math.max(0, (jag.length - 1) * 6));
+      l.geo.setDrawRange(0, Math.max(0, (jagLen - 1) * 6));
     }
   }
 
